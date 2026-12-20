@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Parses mixed standard Markdown and Knowledge Base BDM v1 documents into `BDMDocument`.
+/// Parses mixed standard Markdown and Knowledge Base BDM v2.0 (`@block`) + legacy v1 (`<tag>...</>`) documents into `BDMDocument`.
 public enum BDMParser {
     /// Validates whether `tag` matches `[a-z][a-z0-9_-]*`.
     public static func isValidTagName(_ tag: String) -> Bool {
@@ -27,7 +27,7 @@ public enum BDMParser {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Parses UTF-8 text into a `BDMDocument`.
+    /// Parses UTF-8 text into a `BDMDocument` (supports BDM v2.0 `@block` primary syntax and legacy v1 `<tag>...</>`).
     public static func parse(_ text: String, relativePath: String = "") -> BDMDocument {
         let normalized = text
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -48,11 +48,15 @@ public enum BDMParser {
         var blocks: [BDMBlock] = []
         var tagCounts: [String: Int] = [:]
 
-        // State machine
-        var inBDM = false
-        var currentBDMTag = ""
-        var currentBDMStartLine = 0
-        var currentBDMLines: [String] = []
+        enum ActiveMode {
+            case topLevel
+            case v1(tag: String, startLine: Int)
+            case v2(tag: String, headerArg: String?, startLine: Int)
+        }
+
+        var mode: ActiveMode = .topLevel
+        var activeLines: [String] = []
+        var activeLineNumbers: [Int] = []
 
         var markdownLines: [String] = []
         var markdownLineNumbers: [Int] = []
@@ -68,7 +72,6 @@ public enum BDMParser {
         }
 
         func flushMarkdown() {
-            // Trim leading and trailing blank lines from the accumulated Markdown buffer
             var startIdx = 0
             while startIdx < markdownLines.count && markdownLines[startIdx].trimmingCharacters(in: .whitespaces).isEmpty {
                 startIdx += 1
@@ -94,6 +97,8 @@ public enum BDMParser {
                 index: blocks.count,
                 kind: .markdown,
                 tag: "markdown",
+                headerArg: nil,
+                syntaxVersion: .v2,
                 content: content,
                 keyValues: [],
                 startLine: startLine,
@@ -102,34 +107,86 @@ public enum BDMParser {
             ))
         }
 
-        func flushBDM(endLine: Int, isUnclosed: Bool) {
-            let content = currentBDMLines.joined(separator: "\n")
-            let kind = BDMBlockKind(tagName: currentBDMTag)
-            let blockID = nextBlockID(for: currentBDMTag)
+        func flushV1(tag: String, startLine: Int, endLine: Int, isUnclosed: Bool) {
+            let content = activeLines.joined(separator: "\n")
+            let kind = BDMBlockKind(tagName: tag)
+            let blockID = nextBlockID(for: tag)
             let kv = kind.isKeyValueBlock ? parseKeyValues(content) : []
-            let media: BDMMediaItem? = (kind == .media) ? parseMedia(content, blockID: blockID) : nil
-            let gallery: BDMGallerySpec? = (kind == .gallery) ? parseGallery(content, blockID: blockID) : nil
-            let layout: BDMLayoutSpec? = (kind == .layout) ? parseLayout(content) : nil
+            let media: BDMMediaItem? = (kind == .media) ? parseMedia(content, headerArg: nil, blockID: blockID) : nil
+            let gallery: BDMGallerySpec? = (kind == .gallery) ? parseGallery(content, headerArg: nil, blockID: blockID) : nil
+            let layout: BDMLayoutSpec? = (kind == .layout) ? parseLayout(content, tag: tag, headerArg: nil) : nil
 
             blocks.append(BDMBlock(
                 id: blockID,
                 index: blocks.count,
                 kind: kind,
-                tag: currentBDMTag,
+                tag: tag,
+                headerArg: nil,
+                syntaxVersion: .v1,
                 content: content,
                 keyValues: kv,
                 media: media,
                 gallery: gallery,
                 layout: layout,
-                startLine: currentBDMStartLine,
+                startLine: startLine,
                 endLine: endLine,
                 isUnclosed: isUnclosed
             ))
 
-            inBDM = false
-            currentBDMTag = ""
-            currentBDMStartLine = 0
-            currentBDMLines.removeAll(keepingCapacity: true)
+            mode = .topLevel
+            activeLines.removeAll(keepingCapacity: true)
+            activeLineNumbers.removeAll(keepingCapacity: true)
+        }
+
+        func flushV2(tag: String, headerArg: String?, startLine: Int) {
+            // Trim leading & trailing inter-block blank lines
+            var startIdx = 0
+            while startIdx < activeLines.count && activeLines[startIdx].trimmingCharacters(in: .whitespaces).isEmpty {
+                startIdx += 1
+            }
+            var endIdx = activeLines.count - 1
+            while endIdx >= startIdx && activeLines[endIdx].trimmingCharacters(in: .whitespaces).isEmpty {
+                endIdx -= 1
+            }
+
+            let content: String
+            let endLine: Int
+            if startIdx <= endIdx {
+                content = Array(activeLines[startIdx...endIdx]).joined(separator: "\n")
+                endLine = activeLineNumbers[endIdx]
+            } else {
+                content = ""
+                endLine = startLine
+            }
+
+            let kind = BDMBlockKind(tagName: tag)
+            let idPrefix = (tag == "md") ? "markdown" : tag
+            let blockID = nextBlockID(for: idPrefix)
+            let kv = kind.isKeyValueBlock ? parseKeyValues(content) : []
+            let media: BDMMediaItem? = (kind == .media) ? parseMedia(content, headerArg: headerArg, blockID: blockID) : nil
+            let gallery: BDMGallerySpec? = (kind == .gallery) ? parseGallery(content, headerArg: headerArg, blockID: blockID) : nil
+            let layout: BDMLayoutSpec? = (kind == .layout) ? parseLayout(content, tag: tag, headerArg: headerArg) : nil
+
+            blocks.append(BDMBlock(
+                id: blockID,
+                index: blocks.count,
+                kind: kind,
+                tag: tag,
+                headerArg: headerArg,
+                syntaxVersion: .v2,
+                content: content,
+                keyValues: kv,
+                media: media,
+                gallery: gallery,
+                layout: layout,
+                startLine: startLine,
+                endLine: endLine,
+                isUnclosed: false
+            ))
+
+            mode = .topLevel
+            activeLines.removeAll(keepingCapacity: true)
+            activeLineNumbers.removeAll(keepingCapacity: true)
         }
 
         for (zeroIndex, line) in lines.enumerated() {
@@ -141,38 +198,57 @@ public enum BDMParser {
                     fenceChar = nil
                     fenceLength = 0
                 }
-                if inBDM {
-                    currentBDMLines.append(line)
-                } else {
+                switch mode {
+                case .topLevel:
                     markdownLines.append(line)
                     markdownLineNumbers.append(lineNumber)
+                case .v1, .v2:
+                    activeLines.append(line)
+                    activeLineNumbers.append(lineNumber)
                 }
                 continue
             } else if let fence = detectOpeningFence(line) {
                 fenceChar = fence.char
                 fenceLength = fence.length
-                if inBDM {
-                    currentBDMLines.append(line)
-                } else {
+                switch mode {
+                case .topLevel:
                     markdownLines.append(line)
                     markdownLineNumbers.append(lineNumber)
+                case .v1, .v2:
+                    activeLines.append(line)
+                    activeLineNumbers.append(lineNumber)
                 }
                 continue
             }
 
-            if inBDM {
+            switch mode {
+            case .v1(let tag, let startLine):
                 if isClosingTagLine(line) {
-                    flushBDM(endLine: lineNumber, isUnclosed: false)
+                    flushV1(tag: tag, startLine: startLine, endLine: lineNumber, isUnclosed: false)
                 } else {
-                    currentBDMLines.append(line)
+                    activeLines.append(line)
+                    activeLineNumbers.append(lineNumber)
                 }
-            } else {
-                if let tag = extractOpeningTag(line) {
+
+            case .v2(let tag, let headerArg, let startLine):
+                if let nextV2 = extractV2Header(line) {
+                    flushV2(tag: tag, headerArg: headerArg, startLine: startLine)
+                    mode = .v2(tag: nextV2.tag, headerArg: nextV2.arg, startLine: lineNumber)
+                } else if let nextV1 = extractOpeningTag(line) {
+                    flushV2(tag: tag, headerArg: headerArg, startLine: startLine)
+                    mode = .v1(tag: nextV1, startLine: lineNumber)
+                } else {
+                    activeLines.append(line)
+                    activeLineNumbers.append(lineNumber)
+                }
+
+            case .topLevel:
+                if let v2Header = extractV2Header(line) {
                     flushMarkdown()
-                    inBDM = true
-                    currentBDMTag = tag
-                    currentBDMStartLine = lineNumber
-                    currentBDMLines.removeAll(keepingCapacity: true)
+                    mode = .v2(tag: v2Header.tag, headerArg: v2Header.arg, startLine: lineNumber)
+                } else if let v1Tag = extractOpeningTag(line) {
+                    flushMarkdown()
+                    mode = .v1(tag: v1Tag, startLine: lineNumber)
                 } else {
                     markdownLines.append(line)
                     markdownLineNumbers.append(lineNumber)
@@ -180,10 +256,13 @@ public enum BDMParser {
             }
         }
 
-        if inBDM {
-            flushBDM(endLine: lines.count, isUnclosed: true)
-        } else {
+        switch mode {
+        case .topLevel:
             flushMarkdown()
+        case .v1(let tag, let startLine):
+            flushV1(tag: tag, startLine: startLine, endLine: lines.count, isUnclosed: true)
+        case .v2(let tag, let headerArg, let startLine):
+            flushV2(tag: tag, headerArg: headerArg, startLine: startLine)
         }
 
         return BDMDocument(
@@ -201,44 +280,22 @@ public enum BDMParser {
         var result: [BDMKeyValue] = []
 
         for (idx, line) in lines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { continue }
-            // Skip obvious Markdown structural lines
-            if trimmed.hasPrefix("#") || trimmed.hasPrefix(">") || trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                continue
+            if let kv = parseSingleKeyValue(line, lineIndex: idx) {
+                result.append(kv)
             }
-
-            // Find first half-width `:` or full-width `：`
-            guard let colonIndex = trimmed.firstIndex(where: { $0 == ":" || $0 == "：" }) else {
-                continue
-            }
-
-            let rawKey = trimmed[..<colonIndex].trimmingCharacters(in: .whitespaces)
-            let afterColon = trimmed[trimmed.index(after: colonIndex)...]
-            let rawValue = afterColon.trimmingCharacters(in: .whitespaces)
-
-            guard !rawKey.isEmpty else { continue }
-            // Ignore bare URLs like `https://example.com`
-            let lowerKey = rawKey.lowercased()
-            if (lowerKey == "http" || lowerKey == "https" || lowerKey == "file") && rawValue.hasPrefix("//") {
-                continue
-            }
-
-            result.append(BDMKeyValue(
-                key: rawKey,
-                value: rawValue,
-                rawLine: line,
-                lineIndex: idx
-            ))
         }
 
         return result
     }
 
-    // MARK: - Multimedia & Custom Layout AST Parsers (BDM v1.1)
+    // MARK: - Multimedia & Custom Layout AST Parsers (BDM v2.0 & v1.1)
 
-    /// Parses a `<media>` block body into a typed `BDMMediaItem`.
-    public static func parseMedia(_ content: String, blockID: String = "media#0") -> BDMMediaItem {
+    /// Parses a `@media` / `<media>` block body into a typed `BDMMediaItem`.
+    public static func parseMedia(
+        _ content: String,
+        headerArg: String? = nil,
+        blockID: String = "media#0"
+    ) -> BDMMediaItem {
         let kvs = parseKeyValues(content)
         var map: [String: String] = [:]
         for kv in kvs {
@@ -248,7 +305,7 @@ public enum BDMParser {
             }
         }
 
-        let src = map["src"] ?? map["media"] ?? ""
+        let src = nonEmpty(headerArg) ?? map["src"] ?? map["media"] ?? ""
         let kind = BDMMediaKind.resolve(explicitKind: map["kind"], src: src)
         let caption = nonEmpty(map["caption"])
         let alt = nonEmpty(map["alt"])
@@ -266,57 +323,96 @@ public enum BDMParser {
         )
     }
 
-    /// Parses a `<gallery>` block body into a typed `BDMGallerySpec`.
-    public static func parseGallery(_ content: String, blockID: String = "gallery#0") -> BDMGallerySpec {
-        let kvs = parseKeyValues(content)
-        var columns = 2
+    /// Parses a `@gallery` / `<gallery>` block body into a typed `BDMGallerySpec`.
+    public static func parseGallery(
+        _ content: String,
+        headerArg: String? = nil,
+        blockID: String = "gallery#0"
+    ) -> BDMGallerySpec {
+        var columns = headerArg
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            .map { max(2, min($0, 3)) } ?? 2
         var items: [BDMMediaItem] = []
 
-        for kv in kvs {
-            let key = kv.key.lowercased()
-            if key == "columns", let parsed = Int(kv.value) {
-                columns = max(2, min(parsed, 3))
-            } else if key == "item" {
-                let raw = kv.value
-                let src: String
-                let caption: String?
-                if let sepIdx = raw.firstIndex(where: { $0 == "|" || $0 == "｜" }) {
-                    src = raw[..<sepIdx].trimmingCharacters(in: .whitespacesAndNewlines)
-                    let cap = raw[raw.index(after: sepIdx)...].trimmingCharacters(in: .whitespacesAndNewlines)
-                    caption = cap.isEmpty ? nil : cap
-                } else {
-                    src = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                    caption = nil
+        let lines = content.components(separatedBy: "\n")
+        for (idx, rawLine) in lines.enumerated() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+
+            if let kv = parseSingleKeyValue(rawLine, lineIndex: idx) {
+                let key = kv.key.lowercased()
+                if key == "columns", let parsed = Int(kv.value) {
+                    columns = max(2, min(parsed, 3))
+                    continue
                 }
-                guard !src.isEmpty else { continue }
-                let kind = BDMMediaKind.infer(from: src)
-                items.append(BDMMediaItem(
-                    id: "\(blockID):\(items.count):\(src)",
-                    src: src,
-                    kind: kind,
-                    caption: caption
-                ))
+                if key == "item" {
+                    if let item = parseGalleryItemLine(kv.value, blockID: blockID, index: items.count) {
+                        items.append(item)
+                    }
+                    continue
+                }
+            }
+
+            // BDM v2.0 direct item line: `<src> | <caption>` or `<src>`
+            if let item = parseGalleryItemLine(trimmed, blockID: blockID, index: items.count) {
+                items.append(item)
             }
         }
 
         return BDMGallerySpec(columns: columns, items: items)
     }
 
-    /// Parses a `<layout>` block body into a typed `BDMLayoutSpec`.
-    public static func parseLayout(_ content: String) -> BDMLayoutSpec {
+    private static func parseGalleryItemLine(_ raw: String, blockID: String, index: Int) -> BDMMediaItem? {
+        let src: String
+        let caption: String?
+        if let sepIdx = raw.firstIndex(where: { $0 == "|" || $0 == "｜" }) {
+            src = raw[..<sepIdx].trimmingCharacters(in: .whitespacesAndNewlines)
+            let cap = raw[raw.index(after: sepIdx)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            caption = cap.isEmpty ? nil : cap
+        } else {
+            src = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            caption = nil
+        }
+        guard !src.isEmpty else { return nil }
+        let kind = BDMMediaKind.infer(from: src)
+        return BDMMediaItem(
+            id: "\(blockID):\(index):\(src)",
+            src: src,
+            kind: kind,
+            caption: caption
+        )
+    }
+
+    /// Parses a `@hero`/`@columns`/`@split`/`@cards`/`@timeline` or legacy `<layout>` block into a typed `BDMLayoutSpec`.
+    public static func parseLayout(
+        _ content: String,
+        tag: String = "layout",
+        headerArg: String? = nil
+    ) -> BDMLayoutSpec {
         let lines = content.components(separatedBy: "\n")
 
-        // Split into header chunk (before first `---`) and section chunks (after each `---`)
-        var chunks: [[String]] = [[]]
+        // Split into header chunk (before first `---`) and section chunks (each with optional divider inline header)
+        struct RawSectionChunk {
+            let dividerArg: String?
+            var lines: [String]
+        }
+
+        var headerLines: [String] = []
+        var rawSections: [RawSectionChunk] = []
+        var inSections = false
+
         for line in lines {
-            if trimTrailingHorizontalWhitespace(line) == "---" {
-                chunks.append([])
+            if let divider = extractSectionDivider(line) {
+                inSections = true
+                rawSections.append(RawSectionChunk(dividerArg: divider.arg, lines: []))
+            } else if inSections {
+                rawSections[rawSections.count - 1].lines.append(line)
             } else {
-                chunks[chunks.count - 1].append(line)
+                headerLines.append(line)
             }
         }
 
-        let headerText = chunks.first?.joined(separator: "\n") ?? ""
+        let headerText = headerLines.joined(separator: "\n")
         let headerKVs = parseKeyValues(headerText)
         var headerMap: [String: String] = [:]
         for kv in headerKVs {
@@ -326,13 +422,33 @@ public enum BDMParser {
             }
         }
 
-        let layoutType = BDMLayoutType(rawName: headerMap["type"] ?? "columns")
-        let columns = headerMap["columns"].flatMap { Int($0) }
-        let ratio = nonEmpty(headerMap["ratio"])
+        let normalizedTag = tag.lowercased()
+        let isShorthandLayoutTag = ["hero", "columns", "split", "cards", "timeline"].contains(normalizedTag)
+        let layoutType: BDMLayoutType = isShorthandLayoutTag
+            ? BDMLayoutType(rawName: normalizedTag)
+            : BDMLayoutType(rawName: headerMap["type"] ?? "columns")
+
+        var columns = headerMap["columns"].flatMap { Int($0) }
+        var ratio = nonEmpty(headerMap["ratio"])
+        if let arg = nonEmpty(headerArg) {
+            switch layoutType {
+            case .columns, .cards:
+                if columns == nil, let parsed = Int(arg) {
+                    columns = parsed
+                }
+            case .split:
+                if ratio == nil {
+                    ratio = arg
+                }
+            default:
+                break
+            }
+        }
+
         let eyebrow = nonEmpty(headerMap["eyebrow"])
         let title = nonEmpty(headerMap["title"])
         let accent = nonEmpty(headerMap["accent"])
-        let titleAfter = nonEmpty(headerMap["title_after"] ?? headerMap["titleafter"])
+        let titleAfter = nonEmpty(headerMap["title_after"] ?? headerMap["titleafter"] ?? headerMap["after"])
         let subtitle = nonEmpty(headerMap["subtitle"])
         let pills: [String] = {
             guard let rawPills = nonEmpty(headerMap["pills"]) else { return [] }
@@ -343,90 +459,108 @@ public enum BDMParser {
         }()
 
         var sections: [BDMLayoutSection] = []
-        if chunks.count > 1 {
-            for sectionLines in chunks.dropFirst() {
-                let trimmedChunk = sectionLines
-                    .joined(separator: "\n")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmedChunk.isEmpty else { continue }
+        for chunk in rawSections {
+            let hasContent = chunk.dividerArg != nil || !chunk.lines
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .isEmpty
+            guard hasContent else { continue }
 
-                var badge: String?
-                var secTitle: String?
-                var secSubtitle: String?
-                var mediaSrc: String?
-                var mediaCaption: String?
-                var dropcap = false
-                var inBody = false
-                var bodyLines: [String] = []
-                var extraKVs: [BDMKeyValue] = []
+            var badge: String?
+            var secTitle: String?
+            var secSubtitle: String?
+            var mediaSrc: String?
+            var mediaCaption: String?
+            var dropcap = false
+            var inBody = false
+            var bodyLines: [String] = []
+            var extraKVs: [BDMKeyValue] = []
 
-                for (lineIdx, rawLine) in sectionLines.enumerated() {
-                    let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-                    if trimmed.isEmpty {
-                        if !bodyLines.isEmpty {
-                            bodyLines.append("")
-                        }
-                        continue
+            // Parse optional v2 `--- [dropcap | badge | title]` inline header
+            if let divArg = chunk.dividerArg {
+                let lowerDiv = divArg.lowercased()
+                if lowerDiv == "dropcap" {
+                    dropcap = true
+                } else if let sepIdx = divArg.firstIndex(where: { $0 == "|" || $0 == "｜" }) {
+                    let left = divArg[..<sepIdx].trimmingCharacters(in: .whitespacesAndNewlines)
+                    let right = divArg[divArg.index(after: sepIdx)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if left.lowercased() == "dropcap" {
+                        dropcap = true
+                    } else if !left.isEmpty {
+                        badge = left
                     }
-
-                    if inBody {
-                        bodyLines.append(rawLine)
-                        continue
+                    if !right.isEmpty {
+                        secTitle = right
                     }
-
-                    if let kv = parseSingleKeyValue(rawLine, lineIndex: lineIdx) {
-                        switch kv.key.lowercased() {
-                        case "badge":
-                            badge = nonEmpty(kv.value)
-                        case "title":
-                            secTitle = nonEmpty(kv.value)
-                        case "subtitle":
-                            secSubtitle = nonEmpty(kv.value)
-                        case "media", "src":
-                            mediaSrc = nonEmpty(kv.value)
-                        case "caption":
-                            mediaCaption = nonEmpty(kv.value)
-                        case "dropcap":
-                            let flag = kv.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                            dropcap = (flag == "true" || flag == "yes" || flag == "1")
-                        case "body":
-                            inBody = true
-                            if !kv.value.isEmpty {
-                                bodyLines.append(kv.value)
-                            }
-                        default:
-                            // Avoid misclassifying prose paragraphs containing colons as metadata keys
-                            let prosePunct = CharacterSet(charactersIn: "，。；！？,.")
-                            if kv.key.count <= 24 && kv.key.rangeOfCharacter(from: prosePunct) == nil {
-                                extraKVs.append(kv)
-                            } else {
-                                inBody = true
-                                bodyLines.append(rawLine)
-                            }
-                        }
-                    } else {
-                        inBody = true
-                        bodyLines.append(rawLine)
-                    }
+                } else {
+                    secTitle = divArg
                 }
-
-                // Trim trailing blank lines from bodyLines
-                while bodyLines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
-                    bodyLines.removeLast()
-                }
-
-                sections.append(BDMLayoutSection(
-                    id: "section#\(sections.count)",
-                    badge: badge,
-                    title: secTitle,
-                    subtitle: secSubtitle,
-                    mediaSrc: mediaSrc,
-                    mediaCaption: mediaCaption,
-                    dropcap: dropcap,
-                    body: bodyLines.joined(separator: "\n"),
-                    keyValues: extraKVs
-                ))
             }
+
+            for (lineIdx, rawLine) in chunk.lines.enumerated() {
+                let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty {
+                    if !bodyLines.isEmpty {
+                        bodyLines.append("")
+                    }
+                    continue
+                }
+
+                if inBody {
+                    bodyLines.append(rawLine)
+                    continue
+                }
+
+                if let kv = parseSingleKeyValue(rawLine, lineIndex: lineIdx) {
+                    switch kv.key.lowercased() {
+                    case "badge":
+                        badge = nonEmpty(kv.value)
+                    case "title":
+                        secTitle = nonEmpty(kv.value)
+                    case "subtitle":
+                        secSubtitle = nonEmpty(kv.value)
+                    case "media", "src":
+                        mediaSrc = nonEmpty(kv.value)
+                    case "caption":
+                        mediaCaption = nonEmpty(kv.value)
+                    case "dropcap":
+                        let flag = kv.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        dropcap = (flag == "true" || flag == "yes" || flag == "1")
+                    case "body":
+                        inBody = true
+                        if !kv.value.isEmpty {
+                            bodyLines.append(kv.value)
+                        }
+                    default:
+                        let prosePunct = CharacterSet(charactersIn: "，。；！？,.")
+                        if kv.key.count <= 24 && kv.key.rangeOfCharacter(from: prosePunct) == nil {
+                            extraKVs.append(kv)
+                        } else {
+                            inBody = true
+                            bodyLines.append(rawLine)
+                        }
+                    }
+                } else {
+                    inBody = true
+                    bodyLines.append(rawLine)
+                }
+            }
+
+            while bodyLines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+                bodyLines.removeLast()
+            }
+
+            sections.append(BDMLayoutSection(
+                id: "section#\(sections.count)",
+                badge: badge,
+                title: secTitle,
+                subtitle: secSubtitle,
+                mediaSrc: mediaSrc,
+                mediaCaption: mediaCaption,
+                dropcap: dropcap,
+                body: bodyLines.joined(separator: "\n"),
+                keyValues: extraKVs
+            ))
         }
 
         return BDMLayoutSpec(
@@ -441,6 +575,78 @@ public enum BDMParser {
             pills: pills,
             sections: sections
         )
+    }
+
+    // MARK: - Line Matchers
+
+    /// Matches BDM v2.0 header line: `^@([a-z][a-z0-9_-]*)(?:[ \t]+(.+?))?[ \t]*$`
+    internal static func extractV2Header(_ line: String) -> (tag: String, arg: String?)? {
+        guard line.hasPrefix("@") else { return nil }
+        let afterAt = line.dropFirst()
+        guard let firstChar = afterAt.first, firstChar.isASCII && firstChar >= "a" && firstChar <= "z" else {
+            return nil
+        }
+
+        var idx = afterAt.startIndex
+        while idx < afterAt.endIndex {
+            let ch = afterAt[idx]
+            let isTagChar = ch.isASCII && ((ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch == "_" || ch == "-")
+            if isTagChar {
+                idx = afterAt.index(after: idx)
+            } else {
+                break
+            }
+        }
+
+        let tag = String(afterAt[..<idx])
+        guard isValidTagName(tag) else { return nil }
+
+        if idx == afterAt.endIndex {
+            return (tag, nil)
+        }
+
+        let sep = afterAt[idx]
+        guard sep == " " || sep == "\t" else {
+            // Reject `@email.com` or `@user@host`
+            return nil
+        }
+
+        let rest = afterAt[idx...].trimmingCharacters(in: .whitespaces)
+        return (tag, rest.isEmpty ? nil : rest)
+    }
+
+    private struct SectionDivider {
+        let arg: String?
+    }
+
+    /// Matches `---` or `--- <inline-arg>` section divider (rejects `----`).
+    private static func extractSectionDivider(_ line: String) -> SectionDivider? {
+        guard line.hasPrefix("---") else { return nil }
+        let afterDashes = line.dropFirst(3)
+        if afterDashes.isEmpty {
+            return SectionDivider(arg: nil)
+        }
+        guard let first = afterDashes.first, first == " " || first == "\t" else {
+            return nil
+        }
+        let rest = afterDashes.trimmingCharacters(in: .whitespaces)
+        return SectionDivider(arg: rest.isEmpty ? nil : rest)
+    }
+
+    /// Matches legacy v1 opening tag `^<([a-z][a-z0-9_-]*)>[ \t]*$`
+    internal static func extractOpeningTag(_ line: String) -> String? {
+        let trimmedRight = trimTrailingHorizontalWhitespace(line)
+        guard trimmedRight.hasPrefix("<"), trimmedRight.hasSuffix(">"), trimmedRight.count >= 3 else {
+            return nil
+        }
+        let inner = String(trimmedRight.dropFirst().dropLast())
+        guard isValidTagName(inner) else { return nil }
+        return inner
+    }
+
+    /// Matches legacy v1 closing tag `^</>[ \t]*$`
+    internal static func isClosingTagLine(_ line: String) -> Bool {
+        trimTrailingHorizontalWhitespace(line) == "</>"
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
@@ -469,24 +675,6 @@ public enum BDMParser {
         return BDMKeyValue(key: rawKey, value: rawValue, rawLine: line, lineIndex: lineIndex)
     }
 
-    // MARK: - Line Matchers
-
-    /// Matches `^<([a-z][a-z0-9_-]*)>[ \t]*$`
-    internal static func extractOpeningTag(_ line: String) -> String? {
-        let trimmedRight = trimTrailingHorizontalWhitespace(line)
-        guard trimmedRight.hasPrefix("<"), trimmedRight.hasSuffix(">"), trimmedRight.count >= 3 else {
-            return nil
-        }
-        let inner = String(trimmedRight.dropFirst().dropLast())
-        guard isValidTagName(inner) else { return nil }
-        return inner
-    }
-
-    /// Matches `^</>[ \t]*$`
-    internal static func isClosingTagLine(_ line: String) -> Bool {
-        trimTrailingHorizontalWhitespace(line) == "</>"
-    }
-
     private static func trimTrailingHorizontalWhitespace(_ line: String) -> String {
         var end = line.endIndex
         while end > line.startIndex {
@@ -502,7 +690,6 @@ public enum BDMParser {
     }
 
     private static func detectOpeningFence(_ line: String) -> (char: Character, length: Int)? {
-        // CommonMark allows up to 3 leading spaces before a fence
         var idx = line.startIndex
         var spaces = 0
         while idx < line.endIndex && line[idx] == " " && spaces < 3 {
@@ -520,7 +707,6 @@ public enum BDMParser {
         }
         guard count >= 3 else { return nil }
 
-        // Backtick info strings cannot contain backticks
         if fenceChar == "`" && line[idx...].contains("`") {
             return nil
         }

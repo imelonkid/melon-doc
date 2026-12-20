@@ -307,7 +307,12 @@ struct BDMCanvasView: View {
                                 .id(entry.blockID)
                             }
                         } else {
-                            ForEach(entries) { entry in
+                            ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
+                                if idx > 0 {
+                                    Divider()
+                                        .overlay(theme.hairline.opacity(0.85))
+                                        .padding(.vertical, 2)
+                                }
                                 BDMEditBlockView(
                                     entry: entry,
                                     isEditing: state.editingBlockID == entry.blockID,
@@ -810,18 +815,27 @@ private struct ReaderBlockView: View {
         }
     }
 
-    /// Clean borderless 2-column editorial layout for `<decision>` (matches reference typography)
+    /// Clean borderless 2-column editorial layout for `<decision>` / `@decision`
     private func readerDecisionRow(block: BDMBlock) -> some View {
         let titleKV = block.keyValues.first(where: {
             let k = $0.key.lowercased()
             return k == "标题" || k == "title"
         })
         let otherKVs = block.keyValues.filter { $0.id != titleKV?.id }
-        let parsedTitle = splitDecisionTitle(titleKV?.value ?? "")
+        let headerCodeAndTitle = block.decisionCodeAndTitle
+        let parsedTitle: (prefix: String?, title: String)? = {
+            if let ct = headerCodeAndTitle {
+                return (ct.code, ct.title)
+            }
+            if let titleKV {
+                return splitDecisionTitle(titleKV.value)
+            }
+            return nil
+        }()
         let leftColumnWidth: CGFloat = 92
 
         return VStack(alignment: .leading, spacing: 6) {
-            if titleKV != nil {
+            if let parsedTitle {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(parsedTitle.prefix ?? "决策")
                         .font(.system(size: 13, weight: .semibold, design: .monospaced))
@@ -855,7 +869,7 @@ private struct ReaderBlockView: View {
                         }
                     }
                 }
-            } else if titleKV == nil {
+            } else if parsedTitle == nil {
                 Text(editorialAttributed(block.content))
                     .font(MelonTheme.bodyFont)
                     .foregroundStyle(MelonTheme.bodyCharcoal)
@@ -967,7 +981,7 @@ private struct ReaderBlockView: View {
     }
 }
 
-// MARK: - 2. BDM Structured Edit Block View (BDM 编辑 Mode)
+// MARK: - 2. BDM v2.0 Structured Edit Block View (Restrained 4-Color Morandi Tag Pills)
 
 private struct BDMEditBlockView: View {
     let entry: BlockDiffEntry
@@ -978,6 +992,7 @@ private struct BDMEditBlockView: View {
     let onAccept: () -> Void
     let onRevert: () -> Void
 
+    @Environment(\.bdmTheme) private var theme
     @State private var draftContent: String = ""
     @State private var showBaselineComparison: Bool = false
 
@@ -987,17 +1002,35 @@ private struct BDMEditBlockView: View {
 
     var body: some View {
         if let block = displayBlock {
-            VStack(alignment: .leading, spacing: 7) {
-                // Header row: opening `<tag>` + Diff controls or Edit button
+            let pillStyle = theme.tagPillStyle(for: block.kind)
+            let isV1 = (block.syntaxVersion == .v1)
+            let pillLabel: String = {
+                if block.isMarkdown {
+                    return isV1 ? "<markdown>" : "@md"
+                }
+                return isV1 ? "<\(block.tag)>" : "@\(block.tag)"
+            }()
+
+            VStack(alignment: .leading, spacing: 8) {
+                // Header row: Restrained Morandi Tag Pill + muted inline headerArg + Diff/Edit controls
                 HStack(alignment: .center, spacing: 8) {
-                    if block.isBDM {
-                        Text(block.openingTag)
-                            .font(MelonTheme.monoTagFont)
-                            .foregroundStyle(entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.tagSage)
-                    } else {
-                        Text("<markdown>")
-                            .font(MelonTheme.monoTagFont)
-                            .foregroundStyle(MelonTheme.mutedText)
+                    Text(pillLabel)
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(entry.status == .deleted ? theme.deletedAccent : pillStyle.fg)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(entry.status == .deleted ? theme.deletedTintBg : pillStyle.bg)
+                        )
+
+                    if let arg = block.headerArg, !arg.isEmpty {
+                        Text(arg)
+                            .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(theme.mutedText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .textSelection(.enabled)
                     }
 
                     Spacer()
@@ -1015,13 +1048,13 @@ private struct BDMEditBlockView: View {
                             onBeginEdit()
                         } label: {
                             Text("编辑")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(MelonTheme.mutedText)
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.mutedText)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(
                                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .fill(MelonTheme.activePill.opacity(0.75))
+                                        .fill(theme.activePill.opacity(0.75))
                                 )
                         }
                         .buttonStyle(.plain)
@@ -1039,13 +1072,14 @@ private struct BDMEditBlockView: View {
                     BaselineComparisonDrawer(baselineContent: base.content)
                 }
 
-                // Closing `</>` tag for BDM blocks
-                if block.isBDM {
-                    Text(block.closingTag)
+                // Only render legacy `</>` for v1 blocks (zero closing tags for v2!)
+                if isV1 && block.isBDM {
+                    Text("</>")
                         .font(MelonTheme.monoTagFont)
-                        .foregroundStyle(entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.tagSage)
+                        .foregroundStyle(entry.status == .deleted ? theme.deletedAccent : pillStyle.fg)
                 }
             }
+            .padding(.vertical, 4)
         }
     }
 
@@ -1053,30 +1087,28 @@ private struct BDMEditBlockView: View {
     private func renderedBlockBody(for block: BDMBlock) -> some View {
         let coreBody = Group {
             if block.kind.isHighlightBlock {
-                Text(block.content)
+                Text(block.disciplineBody)
                     .font(MelonTheme.bodyFont)
-                    .foregroundStyle(MelonTheme.bodyCharcoal)
-                    .lineSpacing(5.5)
+                    .foregroundStyle(theme.bodyInk)
+                    .lineSpacing(4.5)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(MelonTheme.disciplineBg)
+                            .fill(theme.disciplineBg)
                     )
-            } else if block.kind.isKeyValueBlock && !block.keyValues.isEmpty {
-                keyValueGrid(block: block)
             } else if block.isMarkdown {
                 MarkdownBlockContentView(markdown: block.content)
             } else {
-                standardBDMTextBody(block.content)
+                v2StructuredBody(block.content)
             }
         }
 
         if entry.hasChanges {
-            let accentColor = entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.diffAccent
-            let tintColor = entry.status == .deleted ? MelonTheme.deletedTintBg : MelonTheme.diffTintBg
+            let accentColor = entry.status == .deleted ? theme.deletedAccent : theme.diffAccent
+            let tintColor = entry.status == .deleted ? theme.deletedTintBg : theme.diffTintBg
 
             HStack(spacing: 0) {
                 Rectangle()
@@ -1098,53 +1130,80 @@ private struct BDMEditBlockView: View {
         }
     }
 
-    private func keyValueGrid(block: BDMBlock) -> some View {
-        let lines = block.content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let kvByLine = Dictionary(uniqueKeysWithValues: block.keyValues.map { ($0.lineIndex, $0) })
+    /// Renders BDM v2.0 block lines uniformly:
+    /// - `--- [dropcap | badge | title]` as a quiet light-gray section strip
+    /// - `key: value` / `键名：值` in a flush-left 2-column grid with restrained warm amber keys across ALL blocks
+    /// - Direct prose lines cleanly in charcoal body ink
+    private func v2StructuredBody(_ content: String) -> some View {
+        let lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
 
-        return VStack(alignment: .leading, spacing: 7) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { idx, rawLine in
-                if let kv = kvByLine[idx] {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 5.5) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, rawLine in
+                let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty {
+                    Spacer().frame(height: 3)
+                } else if trimmed == "---" || trimmed.hasPrefix("--- ") {
+                    let dividerLabel = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    HStack(spacing: 8) {
+                        Text("---")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(theme.mutedText)
+                        if !dividerLabel.isEmpty {
+                            Text(dividerLabel)
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(theme.secondaryText)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(theme.disciplineBg)
+                    )
+                    .padding(.vertical, 2)
+                } else if let kv = parseCompactKeyValue(trimmed) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(kv.key)
                             .font(MelonTheme.monoKeyFont)
-                            .foregroundStyle(MelonTheme.keyAmber)
-                            .frame(width: 152, alignment: .leading)
+                            .foregroundStyle(theme.keyColor)
+                            .frame(width: 120, alignment: .leading)
                             .textSelection(.enabled)
                         Text(kv.value)
                             .font(MelonTheme.bodyFont)
-                            .foregroundStyle(MelonTheme.bodyCharcoal)
-                            .lineSpacing(4.5)
+                            .foregroundStyle(theme.bodyInk)
+                            .lineSpacing(4)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
                     }
-                } else if !rawLine.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Text(rawLine)
+                } else {
+                    Text(inlineAttributed(rawLine))
                         .font(MelonTheme.bodyFont)
-                        .foregroundStyle(MelonTheme.bodyCharcoal)
-                        .lineSpacing(5)
+                        .foregroundStyle(theme.bodyInk)
+                        .lineSpacing(4.5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                 }
             }
         }
     }
 
-    private func standardBDMTextBody(_ content: String) -> some View {
-        let lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        return VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                if line.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Spacer().frame(height: 4)
-                } else {
-                    Text(inlineAttributed(line))
-                        .font(MelonTheme.bodyFont)
-                        .foregroundStyle(MelonTheme.bodyCharcoal)
-                        .lineSpacing(5.5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
-            }
+    private func parseCompactKeyValue(_ trimmed: String) -> (key: String, value: String)? {
+        guard !trimmed.hasPrefix("- "), !trimmed.hasPrefix("* "), !trimmed.hasPrefix("#") else {
+            return nil
         }
+        let colonIdx = trimmed.firstIndex(where: { $0 == ":" || $0 == "：" })
+        guard let colonIdx else { return nil }
+        let key = String(trimmed[..<colonIdx]).trimmingCharacters(in: .whitespaces)
+        let value = String(trimmed[trimmed.index(after: colonIdx)...]).trimmingCharacters(in: .whitespaces)
+        guard !key.isEmpty, !key.contains("，"), !key.contains("。") else { return nil }
+        let isPureASCIIKey = key.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+        if isPureASCIIKey {
+            guard key.count <= 16 else { return nil }
+        } else {
+            guard key.count <= 6 else { return nil }
+        }
+        return (key, value)
     }
 
     private func inlineEditor(for block: BDMBlock) -> some View {

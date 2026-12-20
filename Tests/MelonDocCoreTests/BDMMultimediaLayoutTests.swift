@@ -334,7 +334,7 @@ final class BDMMultimediaLayoutTests: XCTestCase {
         XCTAssertEqual(serialized, source)
         XCTAssertEqual(BDMParser.parse(serialized, relativePath: "magazine.md"), doc)
 
-        // Verify the real sample document parses cleanly if present in repo
+        // Verify the real sample document (migrated to BDM v2.0) parses cleanly if present in repo
         let sampleURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -344,11 +344,11 @@ final class BDMMultimediaLayoutTests: XCTestCase {
             let sampleText = try String(contentsOf: sampleURL, encoding: .utf8)
             let sampleDoc = BDMParser.parse(sampleText, relativePath: "如何用AI十倍速学会任何技能.md")
             XCTAssertEqual(sampleDoc.blocks.count, 5)
-            XCTAssertEqual(sampleDoc.block(withID: "layout#0")?.layout?.accent, "AI")
-            XCTAssertEqual(sampleDoc.block(withID: "layout#0")?.layout?.titleAfter, "10 倍速学会任何技能")
-            XCTAssertEqual(sampleDoc.block(withID: "layout#1")?.layout?.sections.first?.dropcap, true)
-            XCTAssertEqual(sampleDoc.block(withID: "discipline#0")?.disciplineLabel, "法则 · RULE")
-            XCTAssertEqual(sampleDoc.block(withID: "layout#2")?.layout?.sections.count, 2)
+            XCTAssertEqual(sampleDoc.block(withID: "hero#0")?.layout?.accent, "AI")
+            XCTAssertEqual(sampleDoc.block(withID: "hero#0")?.layout?.titleAfter, "10 倍速学会任何技能")
+            XCTAssertEqual(sampleDoc.block(withID: "columns#0")?.layout?.sections.first?.dropcap, true)
+            XCTAssertEqual(sampleDoc.block(withID: "rule#0")?.disciplineLabel, "法则 · RULE")
+            XCTAssertEqual(sampleDoc.block(withID: "columns#1")?.layout?.sections.count, 2)
         }
     }
 }

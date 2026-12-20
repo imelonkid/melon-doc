@@ -107,7 +107,11 @@ public enum BDMBlockDiff {
 
         for curr in current.blocks {
             if let base = baselineByID[curr.id] {
-                let status: BlockDiffStatus = (base.content == curr.content && base.tag == curr.tag)
+                let status: BlockDiffStatus = (
+                    base.content == curr.content
+                    && base.tag == curr.tag
+                    && base.headerArg == curr.headerArg
+                )
                     ? .unchanged
                     : .modified
                 entries.append(BlockDiffEntry(

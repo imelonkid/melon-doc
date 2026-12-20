@@ -431,18 +431,26 @@ struct BDMMagazineDocumentView: View {
         }
     }
 
-    /// Borderless 2-column ADR layout in Songti Magazine typography
+    /// Borderless 2-column ADR layout in Songti Magazine typography (supports v2 `@decision ADR-001 ...` & legacy v1)
     private func magazineDecisionRow(block: BDMBlock) -> some View {
         let titleKV = block.keyValues.first(where: {
             let k = $0.key.lowercased()
             return k == "标题" || k == "title"
         })
         let otherKVs = block.keyValues.filter { $0.id != titleKV?.id }
-        let parsed = splitDecisionPrefix(titleKV?.value ?? "")
+        let parsed: (prefix: String?, title: String)? = {
+            if let ct = block.decisionCodeAndTitle {
+                return (ct.code, ct.title)
+            }
+            if let titleKV {
+                return splitDecisionPrefix(titleKV.value)
+            }
+            return nil
+        }()
         let leftWidth: CGFloat = 92
 
         return VStack(alignment: .leading, spacing: 6) {
-            if titleKV != nil {
+            if let parsed {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(parsed.prefix ?? "决策")
                         .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
@@ -474,7 +482,7 @@ struct BDMMagazineDocumentView: View {
                         }
                     }
                 }
-            } else if titleKV == nil {
+            } else if parsed == nil {
                 magazineParagraph(block.content, dropcap: false)
             }
         }

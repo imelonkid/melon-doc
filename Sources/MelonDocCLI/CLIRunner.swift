@@ -21,6 +21,8 @@ enum DTO {
         let index: Int
         let kind: String
         let tag: String
+        let headerArg: String?
+        let syntaxVersion: String
         let content: String
         let keyValues: [KeyValuePayload]?
         let startLine: Int
@@ -31,6 +33,8 @@ enum DTO {
             self.index = block.index
             self.kind = block.kind.rawValue
             self.tag = block.tag
+            self.headerArg = block.headerArg
+            self.syntaxVersion = block.syntaxVersion.rawValue
             self.content = block.content
             self.keyValues = block.keyValues.isEmpty ? nil : block.keyValues.map {
                 KeyValuePayload(key: $0.key, value: $0.value)
@@ -294,7 +298,7 @@ public enum CLIRunner {
                     block: DTO.BlockPayload(from: block)
                 ))
             }
-            return "Appended \(block.id) (<\(block.tag)>) to \(doc.relativePath) (docHash: \(String(doc.docHash.prefix(16))))"
+            return "Appended \(block.id) (@\(block.tag)) to \(doc.relativePath) (docHash: \(String(doc.docHash.prefix(16))))"
 
         case .deleteBlock(let relPath, let blockID, let expectedDocHash):
             let (doc, deletedID) = try store.deleteBlock(
@@ -423,7 +427,7 @@ public enum CLIRunner {
         }
         var lines: [String] = []
         for match in matches {
-            lines.append("\(match.relativePath) [\(match.blockID)] <\(match.tag)> — \(match.snippet)")
+            lines.append("\(match.relativePath) [\(match.blockID)] @\(match.tag) — \(match.snippet)")
         }
         return lines.joined(separator: "\n")
     }
@@ -433,7 +437,10 @@ public enum CLIRunner {
         lines.append("# \(doc.relativePath) (hash: \(String(doc.docHash.prefix(16))), blocks: \(blocks.count))")
         for block in blocks {
             lines.append("")
-            lines.append("[\(block.index)] \(block.id) <\(block.tag)> (L\(block.startLine)-L\(block.endLine))")
+            let header = block.isMarkdown
+                ? "@md"
+                : (block.headerArg.map { "@\(block.tag) \($0)" } ?? "@\(block.tag)")
+            lines.append("[\(block.index)] \(block.id) \(header) (L\(block.startLine)-L\(block.endLine))")
             lines.append(block.content)
         }
         return lines.joined(separator: "\n")
@@ -448,7 +455,7 @@ public enum CLIRunner {
         lines.append("\(state.relativePath): \(pending.count) pending block diff(s)")
         for entry in pending {
             lines.append("")
-            lines.append("[\(entry.status.rawValue.uppercased())] \(entry.blockID) <\(entry.tag)>")
+            lines.append("[\(entry.status.rawValue.uppercased())] \(entry.blockID) @\(entry.tag)")
             if let base = entry.baselineBlock {
                 for line in base.content.split(separator: "\n", omittingEmptySubsequences: false) {
                     lines.append("  - \(line)")

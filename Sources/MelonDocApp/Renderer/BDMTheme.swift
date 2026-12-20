@@ -1,5 +1,13 @@
 import AppKit
+import MelonDocCore
 import SwiftUI
+
+/// Restrained Morandi pill colors for BDM v2.0 Edit Mode & Source Highlighting.
+struct BDMTagPillStyle: Equatable {
+    let bg: Color
+    let fg: Color
+    let nsFg: NSColor
+}
 
 /// Pluggable renderer theme identifiers.
 /// All visual styling lives strictly in the Renderer layer — never in BDM Spec or BDM Parser AST.
@@ -103,6 +111,33 @@ struct BDMTheme: Equatable {
     let nsTitleInk: NSColor
     let nsMutedText: NSColor
     let nsCodeBg: NSColor
+
+    /// 4-Category Restrained Morandi Tag Pill Palette (strictly in Renderer, adapted for Light & Dark themes).
+    func tagPillStyle(for kind: BDMBlockKind) -> BDMTagPillStyle {
+        let isDark = (colorScheme == .dark)
+        switch kind {
+        case .meta, .specs, .io, .custom:
+            // Structure / Meta — Soft Sage
+            return isDark
+                ? BDMTagPillStyle(bg: Color(hex: 0x20322B), fg: Color(hex: 0x7EC4A6), nsFg: NSColor(hex: 0x7EC4A6))
+                : BDMTagPillStyle(bg: Color(hex: 0xE8F0EC), fg: Color(hex: 0x366352), nsFg: NSColor(hex: 0x366352))
+        case .layout, .summary, .markdown:
+            // Layout / Narrative — Soft Mist-Blue
+            return isDark
+                ? BDMTagPillStyle(bg: Color(hex: 0x202C3A), fg: Color(hex: 0x8BB3DC), nsFg: NSColor(hex: 0x8BB3DC))
+                : BDMTagPillStyle(bg: Color(hex: 0xE8EEF5), fg: Color(hex: 0x3A5676), nsFg: NSColor(hex: 0x3A5676))
+        case .decision, .discipline, .pitfalls, .openQuestions, .sources, .log:
+            // Decision / Rule — Soft Warm Apricot
+            return isDark
+                ? BDMTagPillStyle(bg: Color(hex: 0x352B20), fg: Color(hex: 0xDEB07A), nsFg: NSColor(hex: 0xDEB07A))
+                : BDMTagPillStyle(bg: Color(hex: 0xF5EDE2), fg: Color(hex: 0x8A5A2B), nsFg: NSColor(hex: 0x8A5A2B))
+        case .media, .gallery:
+            // Multimedia — Soft Dusty-Lavender
+            return isDark
+                ? BDMTagPillStyle(bg: Color(hex: 0x2D2537), fg: Color(hex: 0xBFA3DB), nsFg: NSColor(hex: 0xBFA3DB))
+                : BDMTagPillStyle(bg: Color(hex: 0xEFEAF5), fg: Color(hex: 0x664E7E), nsFg: NSColor(hex: 0x664E7E))
+        }
+    }
 
     // MARK: - Built-in Themes
 

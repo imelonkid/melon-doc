@@ -1,45 +1,36 @@
-<meta>
-title: BDM 语法规范速查
+@meta
+title: BDM v2.0 语法规范速查
 status: active
 owner: design-system
-tags: bdm, syntax, markdown, palette
-updated: 2026-04-19
-</>
+tags: bdm-v2, syntax, markdown, architecture
+updated: 2026-04-20
 
-<summary>
-Knowledge Base BDM（Banana Document Markup）是一套向下 100% 兼容标准 Markdown 的扁平语义文档语法，专为纸张阅读体验与 AI 块级解析而生。
-</>
+@summary
+BDM v2.0（Banana Document Markup）是一套无闭标签、100% 兼容标准 Markdown 的扁平语义文档协议，以 @block 行首声明取代传统闭合标签，实现语义规范、AST 解析与多主题渲染的三层解耦。
 
-<specs>
-纸张底色: #FAFAF7（低眩光温润纸感）
-标签色值: #2E7D52（鼠尾草绿，Monospace）
-键名色值: #9A5B13（暖琥珀棕，Monospace）
-正文色值: #242422（深炭黑，行高 1.75）
-纪律高亮: #F3F2EC（无边框 6px 圆角轻高亮）
-聚焦编辑: #F2F1EA（当前编辑块底色，零抖动）
-</>
+@specs
+块声明语法: 行首顶格 @<tag> [inline-arg]，自然闭合（零 </>）
+结构 / 元信息: @meta、@specs、@io
+布局 / 叙事: @hero、@columns <2|3>、@split [ratio]、@cards [2|3]、@timeline、@summary、@md
+决策 / 规则: @decision [id & title]、@rule [label]、@pitfalls、@open_questions、@sources、@log
+多媒体资源: @media <src>、@gallery [2|3]
+兼容策略: 向下兼容标准 Markdown 与 v1 <tag>...</> 历史文档
 
-<discipline>
-所有 BDM 块均不缩进、不套壳；开标签使用小写蛇形命名 <tag_name>，闭标签统一为 </>。标准 Markdown 段落可直接穿插在任意两个 BDM 块之间。
-</>
+@rule 语法铁律
+所有 BDM v2.0 块均不缩进、不写闭标签 </>、不嵌 CSS 或颜色代码；多分区布局使用 --- 切分，正文直接书写标准 Markdown（无需 body: 前缀）。
 
-## 标准标签速查
-
-- `<meta>`：文档元信息，支持 `title`、`status`、`owner`、`tags`、`updated` 等键值行。
-- `<summary>`：一两句话概括整篇文档的核心结论。
-- `<discipline>`：不可违背的约束与红线，渲染为 `#F3F2EC` 轻高亮块。
-- `<decision>`：记录重要架构、产品或流程决策及其背景与取舍。
-- `<specs>` / `<io>`：以齐左两列网格呈现关键参数或输入输出契约。
-- `<pitfalls>` / `<sources>` / `<open_questions>` / `<log>`：沉淀避坑经验、参考资料、待决问题与时间线日志。
-
-### 围栏代码块示例
+@md
+## 快速书写示例
 
 ```markdown
-<decision>
-采用本地 SQLite FTS5 作为全文检索索引，索引文件可随时从纯文本 .md 目录重建。
-</>
+@decision ADR-001 本地纯文本目录作为唯一事实源
+结论: 采用本地 SQLite FTS5 作为全文检索索引，索引文件可随时从纯文本 .md 目录重建。
+理由: 零云端锁定，天然兼容 Git 与多端同步。
+
+@rule 法则 · RULE
+所有写入必须采用临时文件加 POSIX 原子重命名落盘。
 ```
 
-<sources>
-docs/bdm-kb-syntax.md — 完整 Knowledge Base BDM v1 语法与 CLI / MCP 协议定义
-</>
+@sources
+docs/bdm-v2-spec.md — 完整 BDM v2.0 协议规范与 CLI / MCP 块级原语定义
+docs/bdm-kb-syntax.md — BDM v1.1 历史兼容规范

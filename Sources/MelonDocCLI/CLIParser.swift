@@ -74,17 +74,23 @@ public enum CLIParser {
     public static let versionString = "0.1.0"
 
     public static let usageText = """
-    melon-doc — Local AI-native BDM + Markdown knowledge base CLI & MCP server
+    melon-doc — Local AI-native BDM v2.0 (@block) + Markdown knowledge base CLI & MCP server
 
     USAGE:
       melon-doc <command> [arguments] [options]
 
+    BDM v2.0 SYNTAX:
+      Header-only `@<tag> [arg]` blocks with zero closing `</>` tags (ends at next `@<tag>` or EOF):
+      @meta, @specs, @io, @hero, @columns <2|3>, @split [ratio], @cards [2|3], @timeline,
+      @summary, @md, @decision [title], @rule [label], @pitfalls, @open_questions, @sources,
+      @log, @media <src>, @gallery [2|3], and custom @<tag>. Legacy v1 `<tag>...</>` is read-compatible.
+
     COMMANDS:
       list                           List documents with block counts and pending diff counts
       search <query>                 Full-text search across workspace blocks (SQLite FTS5)
-      read-blocks <rel-path>         List all BDM/Markdown blocks with IDs, tags, and content
+      read-blocks <rel-path>         List all BDM v2.0 / Markdown blocks with IDs, tags, and content
       update-block <rel-path>        Atomically update one block (keeps baseline intact for diff review)
-      append-block <rel-path>        Atomically append or insert a new BDM/Markdown block
+      append-block <rel-path>        Atomically append or insert a new BDM v2.0 @block (zero `</>`)
       delete-block <rel-path>        Atomically delete one block
       diff [rel-path]                Show pending block-level diffs (for one doc or entire workspace)
       mcp                            Start MCP (Model Context Protocol) JSON-RPC 2.0 server over stdio

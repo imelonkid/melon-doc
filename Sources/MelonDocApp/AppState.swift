@@ -418,6 +418,18 @@ final class AppState: ObservableObject {
             isSplitPreviewMode = true
             mainPane = .document
         }
+        if let modeIdx = args.firstIndex(of: "--mode"), modeIdx + 1 < args.count {
+            switch args[modeIdx + 1].lowercased() {
+            case "edit", "bdm":
+                canvasMode = .bdmEdit
+                mainPane = .document
+            case "source":
+                canvasMode = .source
+                mainPane = .document
+            default:
+                canvasMode = .reader
+            }
+        }
 
         if let initial = resolveInitialWorkspaceURL() {
             openWorkspace(url: initial)
@@ -838,25 +850,21 @@ final class AppState: ObservableObject {
             : tags.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let template = """
-        <meta>
+        @meta
         title: \(resolvedTitle)
         status: draft
         tags: \(resolvedTags)
         updated: \(today)
-        </>
 
-        <summary>
+        @summary
         在此概述本文档的核心背景与结论，后续可交由 AI Agent 按块持续维护。
-        </>
 
-        <discipline>
+        @rule 核心纪律
         所有修改均保留本地纯文本 .md 为唯一事实源；Agent 变更将进入块级 Diff 审阅队列。
-        </>
 
-        <decision>
+        @decision ADR-001 初始方案
         结论: 待补充
         理由: 待补充
-        </>
         """
 
         let includeAttachments = showAttachmentsInTree

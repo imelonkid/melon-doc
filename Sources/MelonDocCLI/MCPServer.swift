@@ -147,7 +147,7 @@ public final class MCPServer {
         [
             toolSchema(
                 name: "list_documents",
-                description: "List Markdown/BDM documents in the local knowledge base workspace with block counts and pending diff counts.",
+                description: "List Markdown / BDM v2.0 documents in the local knowledge base workspace with block counts and pending diff counts.",
                 properties: [
                     "prefix": .object([
                         "type": .string("string"),
@@ -155,14 +155,14 @@ public final class MCPServer {
                     ]),
                     "tag": .object([
                         "type": .string("string"),
-                        "description": .string("Optional <meta> tag filter.")
+                        "description": .string("Optional @meta tag filter.")
                     ])
                 ],
                 required: []
             ),
             toolSchema(
                 name: "search_documents",
-                description: "Search across all indexed BDM and Markdown blocks using SQLite FTS5.",
+                description: "Search across all indexed BDM v2.0 (@block) and Markdown blocks using SQLite FTS5.",
                 properties: [
                     "query": .object([
                         "type": .string("string"),
@@ -170,7 +170,7 @@ public final class MCPServer {
                     ]),
                     "tag": .object([
                         "type": .string("string"),
-                        "description": .string("Optional BDM block tag filter (e.g. decision, discipline, specs).")
+                        "description": .string("Optional BDM v2.0 block tag filter (e.g. meta, summary, decision, rule, hero, columns, media, specs).")
                     ]),
                     "limit": .object([
                         "type": .string("integer"),
@@ -181,7 +181,7 @@ public final class MCPServer {
             ),
             toolSchema(
                 name: "read_blocks",
-                description: "Read structured BDM/Markdown blocks from a document with deterministic block IDs, tags, line ranges, and docHash.",
+                description: "Read structured BDM v2.0 (@block, header-only with zero closing `</>`) and Markdown blocks from a document with deterministic block IDs, tags, headerArg, line ranges, and docHash.",
                 properties: [
                     "path": .object([
                         "type": .string("string"),
@@ -202,7 +202,7 @@ public final class MCPServer {
             ),
             toolSchema(
                 name: "update_block",
-                description: "Atomically update a single BDM/Markdown block and save to disk while preserving baseline snapshot for UI diff review.",
+                description: "Atomically update a single BDM v2.0 (@block) or Markdown block and save to disk while preserving baseline snapshot for UI diff review. BDM v2.0 uses header-only `@tag [arg]` syntax with zero `</>` closing tags.",
                 properties: [
                     "path": .object([
                         "type": .string("string"),
@@ -210,7 +210,7 @@ public final class MCPServer {
                     ]),
                     "blockId": .object([
                         "type": .string("string"),
-                        "description": .string("Deterministic block ID (e.g. decision#0 or shorthand decision).")
+                        "description": .string("Deterministic block ID (e.g. decision#0, rule#0, columns#0, or shorthand decision).")
                     ]),
                     "index": .object([
                         "type": .string("integer"),
@@ -218,11 +218,11 @@ public final class MCPServer {
                     ]),
                     "content": .object([
                         "type": .string("string"),
-                        "description": .string("New body content for the block (excluding opening/closing BDM tags).")
+                        "description": .string("New body content for the block (excluding the `@tag [arg]` header line; no `</>` needed).")
                     ]),
                     "tag": .object([
                         "type": .string("string"),
-                        "description": .string("Optional replacement tag name.")
+                        "description": .string("Optional replacement BDM v2.0 tag name (e.g. meta, summary, decision, rule, hero, columns, media, md).")
                     ]),
                     "expectedDocHash": .object([
                         "type": .string("string"),
@@ -233,7 +233,7 @@ public final class MCPServer {
             ),
             toolSchema(
                 name: "append_block",
-                description: "Atomically append or insert a new BDM/Markdown block in a document while preserving baseline snapshot for UI diff review.",
+                description: "Atomically append or insert a new BDM v2.0 header-only `@block` (zero `</>`) or Markdown block in a document while preserving baseline snapshot for UI diff review.",
                 properties: [
                     "path": .object([
                         "type": .string("string"),
@@ -241,11 +241,11 @@ public final class MCPServer {
                     ]),
                     "tag": .object([
                         "type": .string("string"),
-                        "description": .string("BDM tag name (e.g. decision, log, discipline) or 'markdown'.")
+                        "description": .string("BDM v2.0 tag name without `@` (e.g. meta, summary, decision, rule, hero, columns, split, cards, timeline, media, gallery, log, or `markdown`/`md`).")
                     ]),
                     "content": .object([
                         "type": .string("string"),
-                        "description": .string("Body content of the new block.")
+                        "description": .string("Body content of the new block (no `</>` closing tag).")
                     ]),
                     "afterBlockId": .object([
                         "type": .string("string"),
@@ -260,7 +260,7 @@ public final class MCPServer {
             ),
             toolSchema(
                 name: "delete_block",
-                description: "Atomically delete a single BDM/Markdown block from a document while preserving baseline snapshot for UI diff review.",
+                description: "Atomically delete a single BDM v2.0 (@block) or Markdown block from a document while preserving baseline snapshot for UI diff review.",
                 properties: [
                     "path": .object([
                         "type": .string("string"),

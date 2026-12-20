@@ -14,20 +14,17 @@ final class MCPServerTests: XCTestCase {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
 
         let doc = """
-        <meta>
+        @meta
         title: MCP 集成测试文档
         status: active
         tags: mcp, bdm
-        </>
 
-        <summary>
-        验证 MCP JSON-RPC 2.0 协议与块级读写。
-        </>
+        @summary
+        验证 BDM v2.0 与 MCP JSON-RPC 2.0 协议的块级读写。
 
-        <specs>
+        @specs
         transport: stdio
         protocol: JSON-RPC 2.0
-        </>
         """
         try doc.write(
             to: tempDir.appendingPathComponent("spec.md"),
@@ -89,7 +86,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertNotNil(pingResp["result"]?.objectValue)
     }
 
-    func testToolsListExposesAllSixTools() throws {
+    func testToolsListExposesAllSixToolsWithBDMv2Descriptions() throws {
         let resp = try XCTUnwrap(send(.object([
             "jsonrpc": .string("2.0"),
             "id": .int(2),
@@ -106,6 +103,11 @@ final class MCPServerTests: XCTestCase {
             "append_block",
             "delete_block"
         ])
+
+        let appendTool = try XCTUnwrap(tools.first { $0["name"]?.stringValue == "append_block" })
+        let desc = try XCTUnwrap(appendTool["description"]?.stringValue)
+        XCTAssertTrue(desc.contains("BDM v2.0"))
+        XCTAssertTrue(desc.contains("@block"))
     }
 
     func testToolsCallFullRoundTrip() throws {
@@ -128,6 +130,7 @@ final class MCPServerTests: XCTestCase {
         ])
         let initialHash = try XCTUnwrap(readPayload["docHash"]?.stringValue)
         XCTAssertEqual(readPayload["blocks"]?.arrayValue?.count, 3)
+        XCTAssertEqual(readPayload["blocks"]?.arrayValue?.first?["syntaxVersion"]?.stringValue, "v2")
 
         // 4. update_block
         let updatePayload = try callTool("update_block", arguments: [
@@ -145,13 +148,18 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(review.pendingCount, 1)
         XCTAssertEqual(review.pendingEntries.first?.status, .modified)
 
-        // 5. append_block
+        // 5. append_block (BDM v2.0 @decision with zero </>)
         let appendPayload = try callTool("append_block", arguments: [
             "path": .string("spec.md"),
             "tag": .string("decision"),
             "content": .string("结论: MCP 工具调用后自动刷新 FTS5 索引")
         ])
         XCTAssertEqual(appendPayload["block"]?["blockId"]?.stringValue, "decision#0")
+        XCTAssertEqual(appendPayload["block"]?["syntaxVersion"]?.stringValue, "v2")
+
+        let diskText = try String(contentsOf: tempDir.appendingPathComponent("spec.md"), encoding: .utf8)
+        XCTAssertTrue(diskText.contains("@decision\n"))
+        XCTAssertFalse(diskText.contains("</>"))
 
         // Search should immediately find the newly appended block
         let searchNew = try callTool("search_documents", arguments: [

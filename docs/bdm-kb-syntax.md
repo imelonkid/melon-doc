@@ -1,6 +1,8 @@
-# Knowledge Base BDM v1.1 规范（Banana Document Markup for Knowledge Bases）
+# Knowledge Base BDM v1.1 规范（历史兼容文档）
 
-> 本文档定义 `melon-doc` 本地 AI 原生知识库所采用的 **Knowledge Base BDM v1.1** 语法规范、三层解耦架构（Spec → Parser → Pluggable Multi-Theme Renderer）、多媒体与自定义布局语义块，以及面向 CLI 与 MCP 的原子块级读写协议。本规范 100% 向下兼容标准 Markdown，并承袭 Banana Document Markup（BDM）的零缩进扁平语义设计。
+> **⚠️ 版本提示**：当前推荐协议已升级至 **[BDM v2.0 协议规范](bdm-v2-spec.md)**（无闭标签 `@block` 头部语法、一等布局/规则/多媒体简写、直写正文）。本文档记录的 v1 `<tag> ... </>` 语法现作为**历史只读与无损往返兼容格式**保留。
+
+> 本文档定义 `melon-doc` 早期采用的 **Knowledge Base BDM v1.1** 语法规范、三层解耦架构（Spec → Parser → Pluggable Multi-Theme Renderer）、多媒体与自定义布局语义块，以及面向 CLI 与 MCP 的原子块级读写协议。本规范 100% 向下兼容标准 Markdown，并承袭 Banana Document Markup（BDM）的零缩进扁平语义设计。
 
 ## 1. 三层解耦架构（强制）
 

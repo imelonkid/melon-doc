@@ -1,5 +1,11 @@
 import Foundation
 
+/// Syntax version of a parsed BDM block (`.v2` header-only `@tag` is primary; `.v1` `<tag>...</>` is legacy read-compat).
+public enum BDMSyntaxVersion: String, Codable, Sendable, Equatable, Hashable {
+    case v1
+    case v2
+}
+
 /// Semantic kind of a block within a BDM + Markdown document.
 public enum BDMBlockKind: String, Codable, Sendable, Hashable, CaseIterable {
     case markdown = "markdown"
@@ -18,13 +24,22 @@ public enum BDMBlockKind: String, Codable, Sendable, Hashable, CaseIterable {
     case layout = "layout"
     case custom = "custom"
 
-    /// Maps a raw tag string to a known `BDMBlockKind`, falling back to `.custom`.
+    /// Maps a raw tag string (v2 shorthand or v1 canonical) to a known `BDMBlockKind`, falling back to `.custom`.
     public init(tagName: String) {
         let normalized = tagName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let matched = BDMBlockKind(rawValue: normalized), matched != .custom {
-            self = matched
-        } else {
-            self = .custom
+        switch normalized {
+        case "md", "markdown":
+            self = .markdown
+        case "rule", "discipline":
+            self = .discipline
+        case "hero", "columns", "split", "cards", "timeline", "layout":
+            self = .layout
+        default:
+            if let matched = BDMBlockKind(rawValue: normalized), matched != .custom {
+                self = matched
+            } else {
+                self = .custom
+            }
         }
     }
 
@@ -291,9 +306,13 @@ public struct BDMBlock: Codable, Sendable, Equatable, Hashable, Identifiable {
     public let index: Int
     /// Semantic kind of the block.
     public let kind: BDMBlockKind
-    /// Exact tag name (e.g. `"meta"`, `"decision"`, `"media"`, `"gallery"`, `"layout"`, `"custom_tag"`, or `"markdown"`).
+    /// Exact tag name (e.g. `"meta"`, `"hero"`, `"columns"`, `"rule"`, `"decision"`, `"media"`, `"gallery"`, `"md"`, `"markdown"`).
     public let tag: String
-    /// Raw body text inside the block (excluding opening `<tag>` and closing `</>`).
+    /// Optional inline argument on the v2 `@tag <arg>` header line (e.g. `"2"`, `"法则 · RULE"`, `"ADR-001 标题"`, `"assets/fig.png"`).
+    public let headerArg: String?
+    /// Syntax version this block was parsed from (`.v2` default; `.v1` for legacy `<tag>...</>`).
+    public let syntaxVersion: BDMSyntaxVersion
+    /// Raw body text inside the block (excluding opening header and any legacy closing `</>`).
     public let content: String
     /// Structured key-value pairs parsed from `content` for key-value block kinds.
     public let keyValues: [BDMKeyValue]
@@ -307,7 +326,7 @@ public struct BDMBlock: Codable, Sendable, Equatable, Hashable, Identifiable {
     public let startLine: Int
     /// 1-based inclusive ending line number in the source document.
     public let endLine: Int
-    /// True if the document reached EOF before encountering `</>`.
+    /// True if a legacy v1 block reached EOF before encountering `</>`.
     public let isUnclosed: Bool
 
     public init(
@@ -315,6 +334,8 @@ public struct BDMBlock: Codable, Sendable, Equatable, Hashable, Identifiable {
         index: Int,
         kind: BDMBlockKind,
         tag: String,
+        headerArg: String? = nil,
+        syntaxVersion: BDMSyntaxVersion = .v2,
         content: String,
         keyValues: [BDMKeyValue] = [],
         media: BDMMediaItem? = nil,
@@ -328,6 +349,8 @@ public struct BDMBlock: Codable, Sendable, Equatable, Hashable, Identifiable {
         self.index = index
         self.kind = kind
         self.tag = tag
+        self.headerArg = headerArg
+        self.syntaxVersion = syntaxVersion
         self.content = content
         self.keyValues = keyValues
         self.media = media
@@ -340,19 +363,67 @@ public struct BDMBlock: Codable, Sendable, Equatable, Hashable, Identifiable {
 
     public var isMarkdown: Bool { kind == .markdown }
     public var isBDM: Bool { kind != .markdown }
-    public var openingTag: String { isBDM ? "<\(tag)>" : "" }
-    public var closingTag: String { isBDM ? "</>" : "" }
+    public var openingTag: String {
+        switch syntaxVersion {
+        case .v2:
+            if isMarkdown {
+                return tag == "md" ? "@md" : ""
+            }
+            if let arg = headerArg, !arg.isEmpty {
+                return "@\(tag) \(arg)"
+            }
+            return "@\(tag)"
+        case .v1:
+            return isBDM ? "<\(tag)>" : ""
+        }
+    }
+    public var closingTag: String {
+        switch syntaxVersion {
+        case .v2:
+            return ""
+        case .v1:
+            return isBDM ? "</>" : ""
+        }
+    }
 
-    /// Optional semantic label parsed from a leading `label: ...` line inside `<discipline>`.
+    /// Optional semantic label parsed from v2 `@rule <label>` `headerArg` or legacy `<discipline>` leading `label:` line.
     public var disciplineLabel: String? {
         guard kind == .discipline else { return nil }
+        if let arg = headerArg?.trimmingCharacters(in: .whitespacesAndNewlines), !arg.isEmpty {
+            return arg
+        }
         return parsedDisciplineParts().label
     }
 
-    /// Body text of a `<discipline>` block with any leading `label:` directive stripped.
+    /// Body text of a `<discipline>` / `@rule` block with any leading `label:` directive stripped.
     public var disciplineBody: String {
         guard kind == .discipline else { return content }
+        if let arg = headerArg?.trimmingCharacters(in: .whitespacesAndNewlines), !arg.isEmpty {
+            return content
+        }
         return parsedDisciplineParts().body
+    }
+
+    /// Optional inline decision header from v2 `@decision <code & title>` (e.g. `"ADR-001 本地纯文本目录作为唯一事实源"`).
+    public var decisionHeader: String? {
+        guard kind == .decision else { return nil }
+        let trimmed = headerArg?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmed?.isEmpty == false) ? trimmed : nil
+    }
+
+    /// Parsed decision code (e.g. `"ADR-001"`) and title from `decisionHeader`, if present.
+    public var decisionCodeAndTitle: (code: String?, title: String)? {
+        guard let header = decisionHeader else { return nil }
+        let parts = header.split(maxSplits: 1, whereSeparator: { $0 == " " || $0 == "\t" })
+        if parts.count == 2 {
+            let first = String(parts[0])
+            let second = String(parts[1]).trimmingCharacters(in: .whitespaces)
+            let isCodeToken = first.contains("-") && first.allSatisfy { $0.isASCII && ($0.isUppercase || $0.isNumber || $0 == "-") }
+            if isCodeToken && !second.isEmpty {
+                return (first, second)
+            }
+        }
+        return (nil, header)
     }
 
     private func parsedDisciplineParts() -> (label: String?, body: String) {
@@ -588,6 +659,8 @@ public struct BDMDocument: Codable, Sendable, Equatable {
             index: index,
             kind: resolvedKind,
             tag: resolvedTag,
+            headerArg: existing.headerArg,
+            syntaxVersion: existing.syntaxVersion,
             content: normalizedContent,
             keyValues: kv,
             startLine: existing.startLine,
@@ -623,11 +696,14 @@ public struct BDMDocument: Codable, Sendable, Equatable {
             insertIndex = mutable.count
         }
 
+        let effectiveTag = (resolvedKind == .markdown && insertIndex > 0) ? "md" : resolvedTag
         let newBlock = BDMBlock(
-            id: "\(resolvedTag)#new",
+            id: "\(effectiveTag)#new",
             index: insertIndex,
             kind: resolvedKind,
-            tag: resolvedTag,
+            tag: effectiveTag,
+            headerArg: nil,
+            syntaxVersion: .v2,
             content: normalizedContent,
             keyValues: kv,
             startLine: 1,

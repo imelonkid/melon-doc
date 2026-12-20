@@ -2,8 +2,8 @@ import AppKit
 import MelonDocCore
 import SwiftUI
 
-/// AppKit NSTextView wrapper providing real-time 3-color Knowledge Base BDM syntax highlighting
-/// on a warm paper canvas (`#FAFAF7`).
+/// AppKit NSTextView wrapper providing real-time BDM v2.0 (`@block`) & legacy v1 (`<tag>...</>`)
+/// syntax highlighting adapted to the active `BDMTheme`.
 struct BDMSourceEditorView: NSViewRepresentable {
     @Binding var text: String
     var theme: BDMTheme = .editorialLightGreen
@@ -37,7 +37,7 @@ struct BDMSourceEditorView: NSViewRepresentable {
         textView.drawsBackground = true
         textView.backgroundColor = theme.nsPaperBg
         textView.insertionPointColor = theme.nsTagColor
-        textView.textContainerInset = NSSize(width: 56, height: 32)
+        textView.textContainerInset = NSSize(width: 28, height: 22)
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
@@ -50,7 +50,7 @@ struct BDMSourceEditorView: NSViewRepresentable {
         )
 
         textView.string = text
-        BDMSyntaxHighlighter.apply(to: textView.textStorage)
+        BDMSyntaxHighlighter.apply(to: textView.textStorage, theme: theme)
 
         scrollView.documentView = textView
         context.coordinator.textView = textView
@@ -63,12 +63,12 @@ struct BDMSourceEditorView: NSViewRepresentable {
             scrollView.backgroundColor = theme.nsPaperBg
             textView.backgroundColor = theme.nsPaperBg
             textView.insertionPointColor = theme.nsTagColor
-            BDMSyntaxHighlighter.apply(to: textView.textStorage)
+            BDMSyntaxHighlighter.apply(to: textView.textStorage, theme: theme)
         }
         if !context.coordinator.isUpdatingFromView && textView.string != text {
             let selectedRanges = textView.selectedRanges
             textView.string = text
-            BDMSyntaxHighlighter.apply(to: textView.textStorage)
+            BDMSyntaxHighlighter.apply(to: textView.textStorage, theme: theme)
             textView.selectedRanges = selectedRanges
         }
     }
@@ -87,7 +87,7 @@ struct BDMSourceEditorView: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else { return }
             isUpdatingFromView = true
             parent.text = textView.string
-            BDMSyntaxHighlighter.apply(to: textView.textStorage)
+            BDMSyntaxHighlighter.apply(to: textView.textStorage, theme: parent.theme)
             isUpdatingFromView = false
 
             debounceWorkItem?.cancel()
@@ -101,24 +101,23 @@ struct BDMSourceEditorView: NSViewRepresentable {
 }
 
 enum BDMSyntaxHighlighter {
-    private static let bodyFont = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
-    private static let mediumMonoFont = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .medium)
-    private static let headingFont = NSFont.systemFont(ofSize: 16, weight: .bold)
+    private static let bodyFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    private static let mediumMonoFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .medium)
+    private static let semiboldMonoFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
+    private static let headingFont = NSFont.systemFont(ofSize: 15.5, weight: .bold)
 
-    private static let keyValueTags: Set<String> = ["meta", "specs", "io", "decision"]
-
-    static func apply(to storage: NSTextStorage?) {
+    static func apply(to storage: NSTextStorage?, theme: BDMTheme = MelonTheme.active) {
         guard let storage else { return }
         let fullString = storage.string as NSString
         let fullRange = NSRange(location: 0, length: fullString.length)
 
         let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineSpacing = 5.5
+        paragraphStyle.lineSpacing = 5
 
         storage.beginEditing()
         storage.setAttributes([
             .font: bodyFont,
-            .foregroundColor: MelonTheme.nsBodyCharcoal,
+            .foregroundColor: theme.nsBodyInk,
             .paragraphStyle: paragraphStyle
         ], range: fullRange)
 
@@ -135,45 +134,75 @@ enum BDMSyntaxHighlighter {
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 inFence.toggle()
                 storage.addAttributes([
-                    .foregroundColor: MelonTheme.nsMutedText,
-                    .backgroundColor: MelonTheme.nsCodeBg
+                    .foregroundColor: theme.nsMutedText,
+                    .backgroundColor: theme.nsCodeBg
                 ], range: lineRange)
             } else if inFence {
                 storage.addAttributes([
-                    .foregroundColor: MelonTheme.nsBodyCharcoal,
-                    .backgroundColor: MelonTheme.nsCodeBg
+                    .foregroundColor: theme.nsBodyInk,
+                    .backgroundColor: theme.nsCodeBg
                 ], range: lineRange)
-            } else if activeTag == nil, let openedTag = parseOpenTag(trimmed) {
+            } else if let v2Header = parseV2Header(trimmed) {
+                activeTag = v2Header.tag
+                let kind = BDMBlockKind(tagName: v2Header.tag)
+                let pill = theme.tagPillStyle(for: kind)
+                // Highlight `@tag` in category Morandi tint + semibold, and inline arg in muted text
+                let tagTokenLength = v2Header.tag.utf16.count + 1 // "@" + tag
+                let nsRaw = rawLine as NSString
+                let atPos = nsRaw.range(of: "@").location
+                if atPos != NSNotFound {
+                    let tagRange = NSRange(location: lineRange.location + atPos, length: min(tagTokenLength, lineRange.length - atPos))
+                    storage.addAttributes([
+                        .font: semiboldMonoFont,
+                        .foregroundColor: pill.nsFg
+                    ], range: tagRange)
+
+                    let argStart = tagRange.location + tagRange.length
+                    let argLen = NSMaxRange(lineRange) - argStart
+                    if argLen > 0 {
+                        storage.addAttributes([
+                            .font: mediumMonoFont,
+                            .foregroundColor: theme.nsMutedText
+                        ], range: NSRange(location: argStart, length: argLen))
+                    }
+                }
+            } else if trimmed == "---" || trimmed.hasPrefix("--- ") {
+                storage.addAttributes([
+                    .font: mediumMonoFont,
+                    .foregroundColor: theme.nsMutedText,
+                    .backgroundColor: theme.nsCodeBg
+                ], range: lineRange)
+            } else if activeTag == nil, let openedTag = parseLegacyOpenTag(trimmed) {
                 activeTag = openedTag
                 storage.addAttributes([
                     .font: mediumMonoFont,
-                    .foregroundColor: MelonTheme.nsTagSage
+                    .foregroundColor: theme.nsTagColor
                 ], range: lineRange)
             } else if activeTag != nil, trimmed == "</>" {
                 activeTag = nil
                 storage.addAttributes([
                     .font: mediumMonoFont,
-                    .foregroundColor: MelonTheme.nsTagSage
+                    .foregroundColor: theme.nsTagColor
                 ], range: lineRange)
             } else if let tag = activeTag {
-                if tag == "discipline" {
-                    storage.addAttribute(.backgroundColor, value: MelonTheme.nsCodeBg, range: lineRange)
+                if tag == "discipline" || tag == "rule" {
+                    storage.addAttribute(.backgroundColor, value: theme.nsCodeBg, range: lineRange)
                 }
-                if keyValueTags.contains(tag), let colonRange = firstColonRange(in: rawLine) {
+                if let colonRange = keyPrefixColonRange(in: rawLine) {
                     let keyLength = colonRange.location + colonRange.length
                     let keyNSRange = NSRange(location: lineRange.location, length: keyLength)
                     storage.addAttributes([
                         .font: mediumMonoFont,
-                        .foregroundColor: MelonTheme.nsKeyAmber
+                        .foregroundColor: theme.nsKeyColor
                     ], range: keyNSRange)
                 }
             } else if trimmed.hasPrefix("#") {
                 storage.addAttributes([
                     .font: headingFont,
-                    .foregroundColor: MelonTheme.nsTitleInk
+                    .foregroundColor: theme.nsTitleInk
                 ], range: lineRange)
             } else if trimmed.hasPrefix(">") {
-                storage.addAttribute(.foregroundColor, value: MelonTheme.nsMutedText, range: lineRange)
+                storage.addAttribute(.foregroundColor, value: theme.nsMutedText, range: lineRange)
             }
 
             lineStart = NSMaxRange(lineRange)
@@ -182,22 +211,51 @@ enum BDMSyntaxHighlighter {
         storage.endEditing()
     }
 
-    private static func parseOpenTag(_ trimmed: String) -> String? {
+    private static func parseV2Header(_ trimmed: String) -> (tag: String, arg: String?)? {
+        guard trimmed.hasPrefix("@"), trimmed.count >= 2 else { return nil }
+        let rest = String(trimmed.dropFirst())
+        let parts = rest.split(maxSplits: 1, whereSeparator: { $0 == " " || $0 == "\t" })
+        guard let rawTag = parts.first else { return nil }
+        let tag = String(rawTag).lowercased()
+        guard BDMParser.isValidTagName(tag) else { return nil }
+        let arg = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : nil
+        return (tag, arg)
+    }
+
+    private static func parseLegacyOpenTag(_ trimmed: String) -> String? {
         guard trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 3 else { return nil }
         let inner = String(trimmed.dropFirst().dropLast())
         guard BDMParser.isValidTagName(inner) else { return nil }
         return inner
     }
 
-    private static func firstColonRange(in line: String) -> NSRange? {
+    /// Matches clean `key:` lines (short key before first ASCII colon `:` or fullwidth `：` without spaces/prose)
+    private static func keyPrefixColonRange(in line: String) -> NSRange? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("- "), !trimmed.hasPrefix("* "), !trimmed.hasPrefix("#") else {
+            return nil
+        }
         let ns = line as NSString
         let ascii = ns.range(of: ":")
         let fullWidth = ns.range(of: "：")
+        let match: NSRange
         if ascii.location != NSNotFound && fullWidth.location != NSNotFound {
-            return ascii.location < fullWidth.location ? ascii : fullWidth
+            match = ascii.location < fullWidth.location ? ascii : fullWidth
+        } else if ascii.location != NSNotFound {
+            match = ascii
+        } else if fullWidth.location != NSNotFound {
+            match = fullWidth
+        } else {
+            return nil
         }
-        if ascii.location != NSNotFound { return ascii }
-        if fullWidth.location != NSNotFound { return fullWidth }
-        return nil
+        // Only treat as a key prefix if key is concise (<= 16 UTF-16 units) and not a prose sentence
+        guard match.location > 0 && match.location <= 16 else { return nil }
+        let keyPart = ns.substring(to: match.location).trimmingCharacters(in: .whitespaces)
+        guard !keyPart.isEmpty, !keyPart.contains("，"), !keyPart.contains("。") else { return nil }
+        let isPureASCIIKey = keyPart.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+        if !isPureASCIIKey && keyPart.count > 6 {
+            return nil
+        }
+        return match
     }
 }
