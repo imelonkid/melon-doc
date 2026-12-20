@@ -1,0 +1,305 @@
+import CryptoKit
+import Foundation
+
+/// Parses mixed standard Markdown and Knowledge Base BDM v1 documents into `BDMDocument`.
+public enum BDMParser {
+    /// Validates whether `tag` matches `[a-z][a-z0-9_-]*`.
+    public static func isValidTagName(_ tag: String) -> Bool {
+        guard !tag.isEmpty else { return false }
+        var iterator = tag.unicodeScalars.makeIterator()
+        guard let first = iterator.next(), first >= "a" && first <= "z" else {
+            return false
+        }
+        while let scalar = iterator.next() {
+            let isLower = scalar >= "a" && scalar <= "z"
+            let isDigit = scalar >= "0" && scalar <= "9"
+            let isAllowedPunct = scalar == "_" || scalar == "-"
+            if !(isLower || isDigit || isAllowedPunct) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Computes a lowercase SHA-256 hex digest of UTF-8 text.
+    public static func sha256Hex(_ text: String) -> String {
+        let digest = SHA256.hash(data: Data(text.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Parses UTF-8 text into a `BDMDocument`.
+    public static func parse(_ text: String, relativePath: String = "") -> BDMDocument {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let docHash = sha256Hex(normalized)
+
+        // Handle empty or whitespace-only text cleanly
+        if normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return BDMDocument(relativePath: relativePath, blocks: [], rawText: normalized, docHash: docHash)
+        }
+
+        // Split preserving empty lines; remove a single trailing empty element produced by trailing newline
+        var lines = normalized.components(separatedBy: "\n")
+        if lines.last == "" && normalized.hasSuffix("\n") {
+            lines.removeLast()
+        }
+
+        var blocks: [BDMBlock] = []
+        var tagCounts: [String: Int] = [:]
+
+        // State machine
+        var inBDM = false
+        var currentBDMTag = ""
+        var currentBDMStartLine = 0
+        var currentBDMLines: [String] = []
+
+        var markdownLines: [String] = []
+        var markdownLineNumbers: [Int] = []
+
+        // Fenced code block tracking
+        var fenceChar: Character? = nil
+        var fenceLength: Int = 0
+
+        func nextBlockID(for tag: String) -> String {
+            let count = tagCounts[tag, default: 0]
+            tagCounts[tag] = count + 1
+            return "\(tag)#\(count)"
+        }
+
+        func flushMarkdown() {
+            // Trim leading and trailing blank lines from the accumulated Markdown buffer
+            var startIdx = 0
+            while startIdx < markdownLines.count && markdownLines[startIdx].trimmingCharacters(in: .whitespaces).isEmpty {
+                startIdx += 1
+            }
+            var endIdx = markdownLines.count - 1
+            while endIdx >= startIdx && markdownLines[endIdx].trimmingCharacters(in: .whitespaces).isEmpty {
+                endIdx -= 1
+            }
+            defer {
+                markdownLines.removeAll(keepingCapacity: true)
+                markdownLineNumbers.removeAll(keepingCapacity: true)
+            }
+            guard startIdx <= endIdx else { return }
+
+            let slice = Array(markdownLines[startIdx...endIdx])
+            let content = slice.joined(separator: "\n")
+            let startLine = markdownLineNumbers[startIdx]
+            let endLine = markdownLineNumbers[endIdx]
+            let blockID = nextBlockID(for: "markdown")
+
+            blocks.append(BDMBlock(
+                id: blockID,
+                index: blocks.count,
+                kind: .markdown,
+                tag: "markdown",
+                content: content,
+                keyValues: [],
+                startLine: startLine,
+                endLine: endLine,
+                isUnclosed: false
+            ))
+        }
+
+        func flushBDM(endLine: Int, isUnclosed: Bool) {
+            let content = currentBDMLines.joined(separator: "\n")
+            let kind = BDMBlockKind(tagName: currentBDMTag)
+            let kv = kind.isKeyValueBlock ? parseKeyValues(content) : []
+            let blockID = nextBlockID(for: currentBDMTag)
+
+            blocks.append(BDMBlock(
+                id: blockID,
+                index: blocks.count,
+                kind: kind,
+                tag: currentBDMTag,
+                content: content,
+                keyValues: kv,
+                startLine: currentBDMStartLine,
+                endLine: endLine,
+                isUnclosed: isUnclosed
+            ))
+
+            inBDM = false
+            currentBDMTag = ""
+            currentBDMStartLine = 0
+            currentBDMLines.removeAll(keepingCapacity: true)
+        }
+
+        for (zeroIndex, line) in lines.enumerated() {
+            let lineNumber = zeroIndex + 1
+
+            // Update fenced code block state
+            if let openChar = fenceChar {
+                if isClosingFence(line, char: openChar, minLength: fenceLength) {
+                    fenceChar = nil
+                    fenceLength = 0
+                }
+                if inBDM {
+                    currentBDMLines.append(line)
+                } else {
+                    markdownLines.append(line)
+                    markdownLineNumbers.append(lineNumber)
+                }
+                continue
+            } else if let fence = detectOpeningFence(line) {
+                fenceChar = fence.char
+                fenceLength = fence.length
+                if inBDM {
+                    currentBDMLines.append(line)
+                } else {
+                    markdownLines.append(line)
+                    markdownLineNumbers.append(lineNumber)
+                }
+                continue
+            }
+
+            if inBDM {
+                if isClosingTagLine(line) {
+                    flushBDM(endLine: lineNumber, isUnclosed: false)
+                } else {
+                    currentBDMLines.append(line)
+                }
+            } else {
+                if let tag = extractOpeningTag(line) {
+                    flushMarkdown()
+                    inBDM = true
+                    currentBDMTag = tag
+                    currentBDMStartLine = lineNumber
+                    currentBDMLines.removeAll(keepingCapacity: true)
+                } else {
+                    markdownLines.append(line)
+                    markdownLineNumbers.append(lineNumber)
+                }
+            }
+        }
+
+        if inBDM {
+            flushBDM(endLine: lines.count, isUnclosed: true)
+        } else {
+            flushMarkdown()
+        }
+
+        return BDMDocument(
+            relativePath: relativePath,
+            blocks: blocks,
+            rawText: normalized,
+            docHash: docHash
+        )
+    }
+
+    /// Parses key-value lines (`键名: 值` or `键名：值`) inside key-value BDM blocks.
+    public static func parseKeyValues(_ content: String) -> [BDMKeyValue] {
+        guard !content.isEmpty else { return [] }
+        let lines = content.components(separatedBy: "\n")
+        var result: [BDMKeyValue] = []
+
+        for (idx, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            // Skip obvious Markdown structural lines
+            if trimmed.hasPrefix("#") || trimmed.hasPrefix(">") || trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                continue
+            }
+
+            // Find first half-width `:` or full-width `：`
+            guard let colonIndex = trimmed.firstIndex(where: { $0 == ":" || $0 == "：" }) else {
+                continue
+            }
+
+            let rawKey = trimmed[..<colonIndex].trimmingCharacters(in: .whitespaces)
+            let afterColon = trimmed[trimmed.index(after: colonIndex)...]
+            let rawValue = afterColon.trimmingCharacters(in: .whitespaces)
+
+            guard !rawKey.isEmpty else { continue }
+            // Ignore bare URLs like `https://example.com`
+            let lowerKey = rawKey.lowercased()
+            if (lowerKey == "http" || lowerKey == "https" || lowerKey == "file") && rawValue.hasPrefix("//") {
+                continue
+            }
+
+            result.append(BDMKeyValue(
+                key: rawKey,
+                value: rawValue,
+                rawLine: line,
+                lineIndex: idx
+            ))
+        }
+
+        return result
+    }
+
+    // MARK: - Line Matchers
+
+    /// Matches `^<([a-z][a-z0-9_-]*)>[ \t]*$`
+    internal static func extractOpeningTag(_ line: String) -> String? {
+        let trimmedRight = trimTrailingHorizontalWhitespace(line)
+        guard trimmedRight.hasPrefix("<"), trimmedRight.hasSuffix(">"), trimmedRight.count >= 3 else {
+            return nil
+        }
+        let inner = String(trimmedRight.dropFirst().dropLast())
+        guard isValidTagName(inner) else { return nil }
+        return inner
+    }
+
+    /// Matches `^</>[ \t]*$`
+    internal static func isClosingTagLine(_ line: String) -> Bool {
+        trimTrailingHorizontalWhitespace(line) == "</>"
+    }
+
+    private static func trimTrailingHorizontalWhitespace(_ line: String) -> String {
+        var end = line.endIndex
+        while end > line.startIndex {
+            let prev = line.index(before: end)
+            let ch = line[prev]
+            if ch == " " || ch == "\t" {
+                end = prev
+            } else {
+                break
+            }
+        }
+        return String(line[..<end])
+    }
+
+    private static func detectOpeningFence(_ line: String) -> (char: Character, length: Int)? {
+        // CommonMark allows up to 3 leading spaces before a fence
+        var idx = line.startIndex
+        var spaces = 0
+        while idx < line.endIndex && line[idx] == " " && spaces < 3 {
+            idx = line.index(after: idx)
+            spaces += 1
+        }
+        guard idx < line.endIndex else { return nil }
+        let fenceChar = line[idx]
+        guard fenceChar == "`" || fenceChar == "~" else { return nil }
+
+        var count = 0
+        while idx < line.endIndex && line[idx] == fenceChar {
+            count += 1
+            idx = line.index(after: idx)
+        }
+        guard count >= 3 else { return nil }
+
+        // Backtick info strings cannot contain backticks
+        if fenceChar == "`" && line[idx...].contains("`") {
+            return nil
+        }
+        return (fenceChar, count)
+    }
+
+    private static func isClosingFence(_ line: String, char: Character, minLength: Int) -> Bool {
+        var idx = line.startIndex
+        var spaces = 0
+        while idx < line.endIndex && line[idx] == " " && spaces < 3 {
+            idx = line.index(after: idx)
+            spaces += 1
+        }
+        var count = 0
+        while idx < line.endIndex && line[idx] == char {
+            count += 1
+            idx = line.index(after: idx)
+        }
+        guard count >= minLength else { return false }
+        return line[idx...].allSatisfy { $0 == " " || $0 == "\t" }
+    }
+}

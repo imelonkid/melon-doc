@@ -1,0 +1,36 @@
+# SwiftPM & Xcode
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+xcuserdata/
+
+# Build & packaging outputs
+dist/
+*.dmg
+*.zip
+*.app/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Environment & local runtime data
+.env
+.env.*
+data/
+.melon-doc/
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.db
+
+# Keys & certificates
+*.pem
+*.key
+*.p12
+*.mobileprovision
+*.certSigningRequest

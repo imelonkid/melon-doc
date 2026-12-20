@@ -1,0 +1,144 @@
+import AppKit
+import SwiftUI
+
+struct MelonDocRootView: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                if state.isSidebarVisible {
+                    SidebarView(state: state)
+                    Divider().overlay(MelonTheme.hairline)
+                }
+
+                BDMCanvasView(state: state)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if state.isAgentPanelVisible {
+                    Divider().overlay(MelonTheme.hairline)
+                    AgentPanelView(state: state)
+                        .transition(.move(edge: .trailing))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider().overlay(MelonTheme.hairline)
+            StatusBarView(state: state)
+        }
+        .background(MelonTheme.paperBg)
+        .preferredColorScheme(.light)
+        .sheet(item: $state.activeModal) { modal in
+            switch modal {
+            case .mcpIntegration:
+                MCPIntegrationSheet(state: state)
+            case .changeHistory:
+                ChangeHistorySheet(state: state)
+            case .newNote:
+                NewNoteSheet(state: state)
+            }
+        }
+    }
+}
+
+final class MelonDocAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async {
+            if let window = NSApp.windows.first {
+                window.titleVisibility = .hidden
+                window.titlebarAppearsTransparent = true
+                window.backgroundColor = MelonTheme.nsPaperBg
+                window.isMovableByWindowBackground = false
+
+                let args = CommandLine.arguments
+                if let idx = args.firstIndex(of: "--capture-ui"), idx + 1 < args.count {
+                    let outPath = args[idx + 1]
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                        Self.captureWindow(window, to: outPath)
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func captureWindow(_ window: NSWindow, to path: String) {
+        guard let contentView = window.contentView else { return }
+        contentView.layoutSubtreeIfNeeded()
+        let bounds = contentView.bounds
+        guard let rep = contentView.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        contentView.cacheDisplay(in: bounds, to: rep)
+        if let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: path))
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+}
+
+struct MelonDocApp: App {
+    @NSApplicationDelegateAdaptor(MelonDocAppDelegate.self) private var appDelegate
+    @StateObject private var state = AppState()
+
+    var body: some Scene {
+        WindowGroup("MelonDoc") {
+            MelonDocRootView(state: state)
+                .frame(minWidth: 960, minHeight: 620)
+        }
+        .defaultSize(width: 1220, height: 780)
+        .windowStyle(.titleBar)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("新建 BDM 文档…") {
+                    state.activeModal = .newNote
+                }
+                .keyboardShortcut("n", modifiers: .command)
+
+                Button("打开本地知识库…") {
+                    state.openWorkspacePanel()
+                }
+                .keyboardShortcut("o", modifiers: .command)
+            }
+
+            CommandMenu("知识库") {
+                Button(state.isSourceMode ? "返回块级阅读画布" : "切换 BDM 源码模式") {
+                    state.toggleSourceMode()
+                }
+                .keyboardShortcut("e", modifiers: .command)
+
+                Button("聚焦全文检索") {
+                    state.isSidebarVisible = true
+                    state.isSearchFocused = true
+                }
+                .keyboardShortcut("f", modifiers: .command)
+
+                Divider()
+
+                Button("切换内置 Agent 面板") {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        state.isAgentPanelVisible.toggle()
+                    }
+                }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+
+                Button("模拟 Agent 更新 <decision> 块") {
+                    state.simulateAgentUpdateDecision()
+                }
+
+                Divider()
+
+                Button("MCP / CLI 接入配置…") {
+                    state.activeModal = .mcpIntegration
+                }
+
+                Button("变更历史与待审阅队列…") {
+                    state.activeModal = .changeHistory
+                }
+            }
+        }
+    }
+}
