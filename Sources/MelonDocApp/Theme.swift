@@ -2,64 +2,58 @@ import AppKit
 import SwiftUI
 
 enum MelonTheme {
-    // MARK: - Warm Cream + Fresh Light Sage-Mint Green Editorial Palette
-    static let sidebarBg = Color(hex: 0xF4F1E8)
-    static let paperBg = Color(hex: 0xF7F5EE)
-    static let cardBg = Color(hex: 0xFCFBF7)
-    static let panelBg = Color(hex: 0xF4F1E8)
-    static let statusBarBg = Color(hex: 0xF4F1E8)
-    static let hairline = Color(hex: 0xE8E4DA)
-    static let activePill = Color(hex: 0xEAE7DE)
-    static let hoverPill = Color(hex: 0xEFECE3)
+    /// Active theme backing store synchronized by `AppState.setTheme(_:)`.
+    /// Views in `Renderer/` read `@Environment(\.bdmTheme)` directly; chrome views also stay in sync here.
+    static var active: BDMTheme = .editorialLightGreen
 
-    /// Primary Accent — Fresh Light Sage-Mint Green (#47A882)
-    static let accentTeal = Color(hex: 0x47A882)
-    static let accentTealHover = Color(hex: 0x3B9672)
-    static let accentTealSoft = Color(hex: 0xE6F5EE)
-    static let accentGreenText = Color(hex: 0x2F8564)
-    static let accentGreenBorder = Color(hex: 0xBFE5D4)
+    static var sidebarBg: Color { active.sidebarBg }
+    static var paperBg: Color { active.paperBg }
+    static var cardBg: Color { active.cardBg }
+    static var panelBg: Color { active.panelBg }
+    static var statusBarBg: Color { active.statusBarBg }
+    static var inputBg: Color { active.inputBg }
+    static var hairline: Color { active.hairline }
+    static var activePill: Color { active.activePill }
+    static var hoverPill: Color { active.hoverPill }
 
-    /// Notebook Spine Accents (softer, lighter editorial tones)
-    static let spineTeal = Color(hex: 0x47A882)
-    static let spineTerracotta = Color(hex: 0xCE776B)
-    static let spineAmber = Color(hex: 0xC6934B)
-    static let spineSlate = Color(hex: 0x5A84A2)
+    static var accentTeal: Color { active.accent }
+    static var accentTealHover: Color { active.accentHover }
+    static var accentTealSoft: Color { active.accentSoft }
+    static var accentGreenText: Color { active.accentText }
+    static var accentGreenBorder: Color { active.accentBorder }
 
-    /// BDM 3-Color Semantic Tokens
-    static let tagSage = Color(hex: 0x2F8564)
-    static let keyAmber = Color(hex: 0x9A5B13)
-    static let bodyCharcoal = Color(hex: 0x1F2421)
-    static let titleInk = Color(hex: 0x1F2421)
-    static let mutedText = Color(hex: 0x7A7D78)
-    static let secondaryText = Color(hex: 0x4E544F)
+    static var spineTeal: Color { active.spinePalette[0] }
+    static var spineTerracotta: Color { active.spinePalette[1] }
+    static var spineAmber: Color { active.spinePalette[2] }
+    static var spineSlate: Color { active.spinePalette[3] }
 
-    /// Discipline highlight, inline code pill & focused edit surfaces
-    static let disciplineBg = Color(hex: 0xEFECE2)
-    static let inlineCodeBg = Color(hex: 0xECEAE3)
-    static let focusedEditBg = Color(hex: 0xECE8DC)
+    static var tagSage: Color { active.tagColor }
+    static var keyAmber: Color { active.keyColor }
+    static var bodyCharcoal: Color { active.bodyInk }
+    static var titleInk: Color { active.titleInk }
+    static var mutedText: Color { active.mutedText }
+    static var secondaryText: Color { active.secondaryText }
 
-    /// Soft Pale Pink / Light Red for Pending-Approval Agent Diff Blocks
-    static let diffTintBg = Color(hex: 0xFDF1F1)
-    static let diffAccent = Color(hex: 0xDF8A90)
-    /// Subtle rose tint for deleted blocks awaiting review
-    static let deletedTintBg = Color(hex: 0xFBE9E9)
-    static let deletedAccent = Color(hex: 0xCF6A71)
+    static var disciplineBg: Color { active.disciplineBg }
+    static var inlineCodeBg: Color { active.inlineCodeBg }
+    static var focusedEditBg: Color { active.focusedEditBg }
 
-    /// Review badge palette (soft rose matching pending-approval blocks)
-    static let reviewBadgeBg = Color(hex: 0xFDF1F1)
-    static let reviewBadgeText = Color(hex: 0xB8565E)
+    static var diffTintBg: Color { active.diffTintBg }
+    static var diffAccent: Color { active.diffAccent }
+    static var deletedTintBg: Color { active.deletedTintBg }
+    static var deletedAccent: Color { active.deletedAccent }
 
-    /// Agent icon accent
-    static let agentAccent = Color(hex: 0x47A882)
+    static var reviewBadgeBg: Color { active.reviewBadgeBg }
+    static var reviewBadgeText: Color { active.reviewBadgeText }
+    static var agentAccent: Color { active.accent }
 
-    // MARK: - AppKit NSColor counterparts (for NSTextView syntax highlighting)
-    static let nsPaperBg = NSColor(hex: 0xF7F5EE)
-    static let nsTagSage = NSColor(hex: 0x2F8564)
-    static let nsKeyAmber = NSColor(hex: 0x9A5B13)
-    static let nsBodyCharcoal = NSColor(hex: 0x1F2421)
-    static let nsTitleInk = NSColor(hex: 0x1F2421)
-    static let nsMutedText = NSColor(hex: 0x7A7D78)
-    static let nsCodeBg = NSColor(hex: 0xEFECE2)
+    static var nsPaperBg: NSColor { active.nsPaperBg }
+    static var nsTagSage: NSColor { active.nsTagColor }
+    static var nsKeyAmber: NSColor { active.nsKeyColor }
+    static var nsBodyCharcoal: NSColor { active.nsBodyInk }
+    static var nsTitleInk: NSColor { active.nsTitleInk }
+    static var nsMutedText: NSColor { active.nsMutedText }
+    static var nsCodeBg: NSColor { active.nsCodeBg }
 
     // MARK: - Editorial Typography
     static let brandSerifFont = Font.system(size: 22, weight: .bold, design: .serif).italic()

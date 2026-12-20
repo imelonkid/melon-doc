@@ -31,16 +31,54 @@ struct MelonDocRootView: View {
             Divider().overlay(MelonTheme.hairline)
             StatusBarView(state: state)
         }
-        .background(MelonTheme.paperBg)
-        .preferredColorScheme(.light)
+        .background(state.theme.paperBg)
+        .environment(\.bdmTheme, state.theme)
+        .preferredColorScheme(state.theme.colorScheme)
+        .id(state.themeID)
         .sheet(item: $state.activeModal) { modal in
             switch modal {
             case .mcpIntegration:
                 MCPIntegrationSheet(state: state)
+                    .environment(\.bdmTheme, state.theme)
             case .changeHistory:
                 ChangeHistorySheet(state: state)
+                    .environment(\.bdmTheme, state.theme)
             case .newNote:
                 NewNoteSheet(state: state)
+                    .environment(\.bdmTheme, state.theme)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { state.quickLookModalURL != nil },
+            set: { if !$0 { state.quickLookModalURL = nil } }
+        )) {
+            if let url = state.quickLookModalURL {
+                VStack(spacing: 0) {
+                    HStack {
+                        Image(systemName: "photo")
+                            .foregroundStyle(state.theme.accentText)
+                        Text(url.lastPathComponent)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(state.theme.titleInk)
+                        Spacer()
+                        Button("在 Finder 中显示") {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        Button("关闭") {
+                            state.quickLookModalURL = nil
+                        }
+                        .keyboardShortcut(.cancelAction)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(state.theme.sidebarBg)
+                    Divider().overlay(state.theme.hairline)
+                    QuickLookPreviewView(url: url)
+                        .frame(minWidth: 720, minHeight: 500)
+                }
+                .background(state.theme.paperBg)
             }
         }
     }
@@ -158,6 +196,16 @@ struct MelonDocApp: App {
                     state.isSearchFocused = true
                 }
                 .keyboardShortcut("f", modifiers: .command)
+
+                Divider()
+
+                Menu("切换渲染主题") {
+                    ForEach(BDMThemeID.allCases) { id in
+                        Button(id.displayName) {
+                            state.setTheme(id)
+                        }
+                    }
+                }
 
                 Divider()
 

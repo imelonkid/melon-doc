@@ -340,7 +340,8 @@ final class AppState: ObservableObject {
     @Published var navigationHistory: [String] = []
     @Published var historyIndex: Int = -1
 
-    // MARK: - Main Entry Pane & View Modes (Default: AI Chat Entry + Clean Reader Mode for Docs)
+    // MARK: - Main Entry Pane, Theme & View Modes
+    @Published var themeID: BDMThemeID = .editorialLightGreen
     @Published var mainPane: MainPane = .chat
     @Published var canvasMode: CanvasMode = .reader
     @Published var editingBlockID: String?
@@ -351,6 +352,7 @@ final class AppState: ObservableObject {
     @Published var isAgentPanelVisible: Bool = false
     @Published var showAttachmentsInTree: Bool = true
     @Published var activeModal: ActiveModal?
+    @Published var quickLookModalURL: URL?
 
     // MARK: - Search
     @Published var searchQuery: String = ""
@@ -380,6 +382,8 @@ final class AppState: ObservableObject {
 
     private let recentWorkspacesKey = "cn.melonkid.melondoc.recentWorkspaces"
     private let customAgentCommandKey = "cn.melonkid.melondoc.customAgentCommand"
+    private let themeIDKey = "cn.melonkid.melondoc.themeID"
+    private var initialDocOverride: String?
 
     init() {
         loadPreferences()
@@ -391,6 +395,16 @@ final class AppState: ObservableObject {
                 mainPane = .document
             }
         }
+        if let themeIdx = args.firstIndex(of: "--theme"), themeIdx + 1 < args.count,
+           let parsedTheme = BDMThemeID(rawValue: args[themeIdx + 1])
+        {
+            themeID = parsedTheme
+            MelonTheme.active = parsedTheme.theme
+        }
+        if let docIdx = args.firstIndex(of: "--doc"), docIdx + 1 < args.count {
+            initialDocOverride = args[docIdx + 1]
+            mainPane = .document
+        }
 
         if let initial = resolveInitialWorkspaceURL() {
             openWorkspace(url: initial)
@@ -398,6 +412,17 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - Computed Helpers
+
+    var theme: BDMTheme { themeID.theme }
+
+    func setTheme(_ newThemeID: BDMThemeID) {
+        themeID = newThemeID
+        MelonTheme.active = newThemeID.theme
+        UserDefaults.standard.set(newThemeID.rawValue, forKey: themeIDKey)
+        for window in NSApp.windows {
+            window.backgroundColor = newThemeID.theme.nsPaperBg
+        }
+    }
 
     var isSourceMode: Bool { canvasMode == .source }
     var isBDMEditMode: Bool { canvasMode == .bdmEdit }
@@ -563,6 +588,11 @@ final class AppState: ObservableObject {
                 }
 
                 await self.startDirectoryWatcher()
+
+                if let docOverride = self.initialDocOverride {
+                    self.initialDocOverride = nil
+                    self.selectDocument(relativePath: docOverride, recordHistory: true)
+                }
             } catch {
                 guard gen == self.workspaceGeneration else { return }
                 self.lastErrorMessage = error.localizedDescription
@@ -1440,6 +1470,12 @@ final class AppState: ObservableObject {
     }
 
     private func loadPreferences() {
+        if let rawTheme = UserDefaults.standard.string(forKey: themeIDKey),
+           let savedTheme = BDMThemeID(rawValue: rawTheme)
+        {
+            themeID = savedTheme
+            MelonTheme.active = savedTheme.theme
+        }
         customAgentCommand = UserDefaults.standard.string(forKey: customAgentCommandKey) ?? ""
         if let paths = UserDefaults.standard.stringArray(forKey: recentWorkspacesKey) {
             let fm = FileManager.default

@@ -13,6 +13,9 @@ public enum BDMBlockKind: String, Codable, Sendable, Hashable, CaseIterable {
     case sources = "sources"
     case openQuestions = "open_questions"
     case log = "log"
+    case media = "media"
+    case gallery = "gallery"
+    case layout = "layout"
     case custom = "custom"
 
     /// Maps a raw tag string to a known `BDMBlockKind`, falling back to `.custom`.
@@ -54,6 +57,9 @@ public enum BDMBlockKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .sources: return "来源"
         case .openQuestions: return "待决问题"
         case .log: return "日志"
+        case .media: return "媒体"
+        case .gallery: return "画廊"
+        case .layout: return "布局"
         case .custom: return "自定义"
         }
     }
@@ -76,6 +82,198 @@ public struct BDMKeyValue: Codable, Sendable, Equatable, Hashable, Identifiable 
     }
 }
 
+/// Semantic media resource kind for `<media>` and `<gallery>` blocks (theme-agnostic).
+public enum BDMMediaKind: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case image
+    case video
+    case audio
+    case pdf
+    case file
+
+    /// Infers a `BDMMediaKind` from a file path or URL extension.
+    public static func infer(from src: String) -> BDMMediaKind {
+        let ext = ((src as NSString).pathExtension).lowercased()
+        switch ext {
+        case "png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "svg", "bmp", "tif", "tiff":
+            return .image
+        case "mp4", "mov", "m4v", "webm", "mkv", "avi":
+            return .video
+        case "mp3", "m4a", "wav", "aac", "flac", "ogg":
+            return .audio
+        case "pdf":
+            return .pdf
+        default:
+            return .file
+        }
+    }
+
+    /// Resolves `kind` from an optional explicit directive, falling back to extension inference.
+    public static func resolve(explicitKind: String?, src: String) -> BDMMediaKind {
+        if let explicitKind {
+            let normalized = explicitKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if let matched = BDMMediaKind(rawValue: normalized) {
+                return matched
+            }
+        }
+        return infer(from: src)
+    }
+}
+
+/// Pure semantic AST node for a `<media>` block or a single item inside `<gallery>`.
+public struct BDMMediaItem: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let id: String
+    public let src: String
+    public let kind: BDMMediaKind
+    public let caption: String?
+    public let alt: String?
+    public let ratio: String?
+    public let width: String?
+
+    public init(
+        id: String,
+        src: String,
+        kind: BDMMediaKind,
+        caption: String? = nil,
+        alt: String? = nil,
+        ratio: String? = nil,
+        width: String? = nil
+    ) {
+        self.id = id
+        self.src = src
+        self.kind = kind
+        self.caption = caption
+        self.alt = alt
+        self.ratio = ratio
+        self.width = width
+    }
+}
+
+/// Pure semantic AST node for a `<gallery>` block.
+public struct BDMGallerySpec: Codable, Sendable, Equatable, Hashable {
+    public let columns: Int
+    public let items: [BDMMediaItem]
+
+    public init(columns: Int = 2, items: [BDMMediaItem]) {
+        self.columns = max(1, min(columns, 4))
+        self.items = items
+    }
+}
+
+/// Semantic layout intent for a `<layout>` block (all visual styling lives strictly in the Renderer).
+public enum BDMLayoutType: Sendable, Equatable, Hashable {
+    case hero
+    case split
+    case columns
+    case cards
+    case timeline
+    case custom(String)
+
+    public init(rawName: String) {
+        let normalized = rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "hero": self = .hero
+        case "split": self = .split
+        case "columns": self = .columns
+        case "cards": self = .cards
+        case "timeline": self = .timeline
+        default: self = .custom(normalized.isEmpty ? "columns" : normalized)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .hero: return "hero"
+        case .split: return "split"
+        case .columns: return "columns"
+        case .cards: return "cards"
+        case .timeline: return "timeline"
+        case .custom(let name): return name
+        }
+    }
+}
+
+extension BDMLayoutType: Codable {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self.init(rawName: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+/// A single `---`-delimited semantic section inside a `<layout>` block.
+public struct BDMLayoutSection: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let id: String
+    public let badge: String?
+    public let title: String?
+    public let subtitle: String?
+    public let mediaSrc: String?
+    public let mediaCaption: String?
+    public let body: String
+    public let keyValues: [BDMKeyValue]
+
+    public init(
+        id: String,
+        badge: String? = nil,
+        title: String? = nil,
+        subtitle: String? = nil,
+        mediaSrc: String? = nil,
+        mediaCaption: String? = nil,
+        body: String = "",
+        keyValues: [BDMKeyValue] = []
+    ) {
+        self.id = id
+        self.badge = badge
+        self.title = title
+        self.subtitle = subtitle
+        self.mediaSrc = mediaSrc
+        self.mediaCaption = mediaCaption
+        self.body = body
+        self.keyValues = keyValues
+    }
+
+    /// Inferred media kind when `mediaSrc` is present.
+    public var mediaKind: BDMMediaKind? {
+        mediaSrc.map { BDMMediaKind.infer(from: $0) }
+    }
+}
+
+/// Pure semantic AST node for a `<layout>` block.
+public struct BDMLayoutSpec: Codable, Sendable, Equatable, Hashable {
+    public let type: BDMLayoutType
+    public let columns: Int?
+    public let ratio: String?
+    public let eyebrow: String?
+    public let title: String?
+    public let subtitle: String?
+    public let pills: [String]
+    public let sections: [BDMLayoutSection]
+
+    public init(
+        type: BDMLayoutType,
+        columns: Int? = nil,
+        ratio: String? = nil,
+        eyebrow: String? = nil,
+        title: String? = nil,
+        subtitle: String? = nil,
+        pills: [String] = [],
+        sections: [BDMLayoutSection] = []
+    ) {
+        self.type = type
+        self.columns = columns
+        self.ratio = ratio
+        self.eyebrow = eyebrow
+        self.title = title
+        self.subtitle = subtitle
+        self.pills = pills
+        self.sections = sections
+    }
+}
+
 /// A single atomic block (either a BDM `<tag>...</>` block or a `.markdown` block).
 public struct BDMBlock: Codable, Sendable, Equatable, Hashable, Identifiable {
     /// Deterministic block identifier: `<tag>#<occurrence>` (e.g. `meta#0`, `decision#1`, `markdown#0`).
@@ -84,12 +282,18 @@ public struct BDMBlock: Codable, Sendable, Equatable, Hashable, Identifiable {
     public let index: Int
     /// Semantic kind of the block.
     public let kind: BDMBlockKind
-    /// Exact tag name (e.g. `"meta"`, `"decision"`, `"custom_tag"`, or `"markdown"`).
+    /// Exact tag name (e.g. `"meta"`, `"decision"`, `"media"`, `"gallery"`, `"layout"`, `"custom_tag"`, or `"markdown"`).
     public let tag: String
     /// Raw body text inside the block (excluding opening `<tag>` and closing `</>`).
     public let content: String
     /// Structured key-value pairs parsed from `content` for key-value block kinds.
     public let keyValues: [BDMKeyValue]
+    /// Structured multimedia AST when `kind == .media`.
+    public let media: BDMMediaItem?
+    /// Structured gallery AST when `kind == .gallery`.
+    public let gallery: BDMGallerySpec?
+    /// Structured custom layout AST when `kind == .layout`.
+    public let layout: BDMLayoutSpec?
     /// 1-based inclusive starting line number in the source document.
     public let startLine: Int
     /// 1-based inclusive ending line number in the source document.
@@ -104,6 +308,9 @@ public struct BDMBlock: Codable, Sendable, Equatable, Hashable, Identifiable {
         tag: String,
         content: String,
         keyValues: [BDMKeyValue] = [],
+        media: BDMMediaItem? = nil,
+        gallery: BDMGallerySpec? = nil,
+        layout: BDMLayoutSpec? = nil,
         startLine: Int,
         endLine: Int,
         isUnclosed: Bool = false
@@ -114,6 +321,9 @@ public struct BDMBlock: Codable, Sendable, Equatable, Hashable, Identifiable {
         self.tag = tag
         self.content = content
         self.keyValues = keyValues
+        self.media = media
+        self.gallery = gallery
+        self.layout = layout
         self.startLine = startLine
         self.endLine = endLine
         self.isUnclosed = isUnclosed

@@ -71,7 +71,36 @@ struct StatusBarView: View {
 
             Spacer()
 
-            // Right: MCP status dot, word count, Source ⌘E toggle
+            // Right: Theme switcher, MCP status dot, word count, Source ⌘E toggle
+            Menu {
+                ForEach(BDMThemeID.allCases) { id in
+                    Button {
+                        state.setTheme(id)
+                    } label: {
+                        if state.themeID == id {
+                            Label(id.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(id.displayName)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4.5) {
+                    Circle()
+                        .fill(state.themeID.swatchColor)
+                        .frame(width: 7, height: 7)
+                    Text(state.themeID.displayName)
+                        .font(MelonTheme.statusFont)
+                        .foregroundStyle(MelonTheme.secondaryText)
+                }
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("切换渲染主题（暖纸浅绿 / 经典暖白 / 深邃夜墨）")
+
             Button {
                 state.activeModal = .mcpIntegration
             } label: {

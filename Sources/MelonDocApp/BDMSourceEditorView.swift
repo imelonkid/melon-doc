@@ -6,6 +6,7 @@ import SwiftUI
 /// on a warm paper canvas (`#FAFAF7`).
 struct BDMSourceEditorView: NSViewRepresentable {
     @Binding var text: String
+    var theme: BDMTheme = .editorialLightGreen
     var onSave: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -19,7 +20,7 @@ struct BDMSourceEditorView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = MelonTheme.nsPaperBg
+        scrollView.backgroundColor = theme.nsPaperBg
 
         let textView = NSTextView()
         textView.delegate = context.coordinator
@@ -34,8 +35,8 @@ struct BDMSourceEditorView: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.usesFindBar = true
         textView.drawsBackground = true
-        textView.backgroundColor = MelonTheme.nsPaperBg
-        textView.insertionPointColor = MelonTheme.nsTagSage
+        textView.backgroundColor = theme.nsPaperBg
+        textView.insertionPointColor = theme.nsTagColor
         textView.textContainerInset = NSSize(width: 56, height: 32)
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -58,6 +59,12 @@ struct BDMSourceEditorView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? NSTextView else { return }
+        if scrollView.backgroundColor != theme.nsPaperBg {
+            scrollView.backgroundColor = theme.nsPaperBg
+            textView.backgroundColor = theme.nsPaperBg
+            textView.insertionPointColor = theme.nsTagColor
+            BDMSyntaxHighlighter.apply(to: textView.textStorage)
+        }
         if !context.coordinator.isUpdatingFromView && textView.string != text {
             let selectedRanges = textView.selectedRanges
             textView.string = text

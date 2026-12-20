@@ -223,7 +223,7 @@ struct MainChatView: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.white)
+                .fill(MelonTheme.inputBg)
                 .overlay(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .stroke(MelonTheme.hairline, lineWidth: 1)

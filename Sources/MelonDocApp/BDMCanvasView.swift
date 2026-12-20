@@ -3,6 +3,7 @@ import SwiftUI
 
 struct BDMCanvasView: View {
     @ObservedObject var state: AppState
+    @Environment(\.bdmTheme) private var theme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -200,8 +201,8 @@ struct BDMCanvasView: View {
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(isSelected ? Color.white : Color.clear)
-                                .shadow(color: isSelected ? Color.black.opacity(0.05) : .clear, radius: 1, y: 0.5)
+                                .fill(isSelected ? theme.cardBg : Color.clear)
+                                .shadow(color: isSelected ? Color.black.opacity(0.06) : .clear, radius: 1, y: 0.5)
                         )
                 }
                 .buttonStyle(.plain)
@@ -241,6 +242,8 @@ struct BDMCanvasView: View {
                                 }
                                 ReaderBlockView(
                                     entry: entry,
+                                    workspaceRootURL: state.workspaceURL,
+                                    onPreviewFile: { state.quickLookModalURL = $0 },
                                     onAccept: { state.acceptBlock(entry.blockID) },
                                     onRevert: { state.revertBlock(entry.blockID) }
                                 )
@@ -350,7 +353,7 @@ struct BDMCanvasView: View {
 
             Divider().overlay(MelonTheme.hairline)
 
-            BDMSourceEditorView(text: $state.sourceDraftText) {
+            BDMSourceEditorView(text: $state.sourceDraftText, theme: theme) {
                 state.commitSourceModeIfNeeded()
             }
         }
@@ -418,6 +421,8 @@ struct BDMCanvasView: View {
 
 private struct ReaderBlockView: View {
     let entry: BlockDiffEntry
+    let workspaceRootURL: URL?
+    let onPreviewFile: (URL) -> Void
     let onAccept: () -> Void
     let onRevert: () -> Void
 
@@ -539,6 +544,39 @@ private struct ReaderBlockView: View {
 
         case .pitfalls, .sources, .openQuestions, .log, .custom:
             readerTitledSection(block: block)
+
+        case .media:
+            if let media = block.media {
+                BDMMediaBlockView(
+                    item: media,
+                    workspaceRootURL: workspaceRootURL,
+                    onPreviewFile: onPreviewFile
+                )
+            } else {
+                readerTitledSection(block: block)
+            }
+
+        case .gallery:
+            if let gallery = block.gallery {
+                BDMGalleryBlockView(
+                    spec: gallery,
+                    workspaceRootURL: workspaceRootURL,
+                    onPreviewFile: onPreviewFile
+                )
+            } else {
+                readerTitledSection(block: block)
+            }
+
+        case .layout:
+            if let layout = block.layout {
+                BDMLayoutBlockView(
+                    spec: layout,
+                    workspaceRootURL: workspaceRootURL,
+                    onPreviewFile: onPreviewFile
+                )
+            } else {
+                readerTitledSection(block: block)
+            }
 
         case .markdown:
             MarkdownBlockContentView(markdown: block.content)
