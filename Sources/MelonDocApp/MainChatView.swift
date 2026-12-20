@@ -143,15 +143,15 @@ struct MainChatView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(MelonTheme.accentTeal)
+                                .fill(MelonTheme.diffAccent)
                                 .frame(width: 5.5, height: 5.5)
                             Text("\(state.totalPendingCount) 处待审阅")
                                 .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(MelonTheme.accentTeal)
+                                .foregroundStyle(MelonTheme.reviewBadgeText)
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Capsule().fill(MelonTheme.accentTealSoft))
+                        .background(Capsule().fill(MelonTheme.reviewBadgeBg))
                     }
                     .buttonStyle(.plain)
                 }
@@ -298,10 +298,10 @@ struct MainChatView: View {
                         Text(firstPendingReview != nil ? "AGENT UPDATE · 待审阅" : "KNOWLEDGE BASE · READY")
                             .font(.system(size: 9.5, weight: .bold))
                             .tracking(1.1)
-                            .foregroundStyle(MelonTheme.accentTeal)
+                            .foregroundStyle(firstPendingReview != nil ? MelonTheme.reviewBadgeText : MelonTheme.accentGreenText)
                         Image(systemName: firstPendingReview != nil ? "checkmark.seal.fill" : "sparkles")
                             .font(.system(size: 10))
-                            .foregroundStyle(MelonTheme.accentTeal)
+                            .foregroundStyle(firstPendingReview != nil ? MelonTheme.diffAccent : MelonTheme.accentTeal)
                         Spacer()
                         Text(firstPendingReview?.relativePath ?? (state.currentDocument?.relativePath ?? "本地空间"))
                             .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -326,7 +326,7 @@ struct MainChatView: View {
                                 .padding(.top, 2)
                             Text((entry.currentBlock ?? entry.baselineBlock)?.content ?? "")
                                 .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(MelonTheme.accentTeal)
+                                .foregroundStyle(MelonTheme.accentGreenText)
                                 .lineLimit(2)
                                 .lineSpacing(3)
                         }

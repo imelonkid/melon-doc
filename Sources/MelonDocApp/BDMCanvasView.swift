@@ -90,7 +90,7 @@ struct BDMCanvasView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(MelonTheme.tagSage)
+                            .fill(MelonTheme.diffAccent)
                             .frame(width: 5.5, height: 5.5)
                         Text("\(state.currentPendingCount) 处待审阅")
                             .font(.system(size: 11.5, weight: .medium))
@@ -222,16 +222,23 @@ struct BDMCanvasView: View {
         return ZStack(alignment: .trailing) {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: state.isReaderMode ? 11 : 13) {
+                    VStack(alignment: .leading, spacing: state.isReaderMode ? 0 : 13) {
                         // Document Title
                         Text(doc.title)
                             .font(MelonTheme.titleFont)
                             .foregroundStyle(MelonTheme.titleInk)
                             .textSelection(.enabled)
-                            .padding(.bottom, 0)
+                            .padding(.bottom, state.isReaderMode ? 8 : 0)
 
                         if state.isReaderMode {
-                            ForEach(entries) { entry in
+                            ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
+                                let prevKind = idx > 0 ? entries[idx - 1].kind : nil
+                                let needsDivider = idx > 0 && prevKind != .meta && !entry.hasChanges && !(idx > 0 && entries[idx - 1].hasChanges)
+                                if needsDivider {
+                                    Divider()
+                                        .overlay(MelonTheme.hairline)
+                                        .padding(.vertical, 2)
+                                }
                                 ReaderBlockView(
                                     entry: entry,
                                     onAccept: { state.acceptBlock(entry.blockID) },
@@ -297,8 +304,8 @@ struct BDMCanvasView: View {
                     Circle()
                         .fill(
                             isActive
-                                ? MelonTheme.tagSage
-                                : (hasDiff ? MelonTheme.keyAmber : Color(hex: 0xC8C7C0))
+                                ? MelonTheme.accentTeal
+                                : (hasDiff ? MelonTheme.diffAccent : Color(hex: 0xC8C7C0))
                         )
                         .frame(width: isActive ? 7.5 : 5.5, height: isActive ? 7.5 : 5.5)
                         .padding(3)
@@ -407,42 +414,40 @@ struct BDMCanvasView: View {
     }
 }
 
-// MARK: - 1. Clean Editorial Reader Block View (Default Mode — Zero Raw BDM Tags)
+// MARK: - 1. Clean Borderless Editorial Reader Block View (Default Mode — Zero Raw BDM Tags)
 
 private struct ReaderBlockView: View {
     let entry: BlockDiffEntry
     let onAccept: () -> Void
     let onRevert: () -> Void
 
+    @State private var isHovering: Bool = false
     @State private var showBaselineComparison: Bool = false
+
+    private static let forceHoverPreview: Bool = CommandLine.arguments.contains("--preview-hover")
 
     private var displayBlock: BDMBlock? {
         entry.currentBlock ?? entry.baselineBlock
     }
 
+    private var showFloatingReviewBar: Bool {
+        entry.hasChanges && (isHovering || showBaselineComparison || Self.forceHoverPreview)
+    }
+
     var body: some View {
         if let block = displayBlock {
-            VStack(alignment: .leading, spacing: 8) {
-                if entry.hasChanges {
-                    HStack(spacing: 8) {
-                        Text(entry.kind.displayName)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.tagSage)
-                        Spacer()
-                        DiffActionControlsView(
-                            entry: entry,
-                            showBaselineComparison: $showBaselineComparison,
-                            onAccept: onAccept,
-                            onRevert: onRevert
-                        )
-                    }
-                }
-
+            VStack(alignment: .leading, spacing: 6) {
                 readerBodyWithDiffWrapper(block: block)
 
                 if entry.status == .modified && showBaselineComparison, let base = entry.baselineBlock {
                     BaselineComparisonDrawer(baselineContent: base.content)
+                        .padding(.top, 2)
                 }
+            }
+            .padding(.vertical, block.kind == .meta ? 4 : (entry.hasChanges ? 6 : 11))
+            .onHover { hovering in
+                guard entry.hasChanges else { return }
+                isHovering = hovering
             }
         }
     }
@@ -450,7 +455,7 @@ private struct ReaderBlockView: View {
     @ViewBuilder
     private func readerBodyWithDiffWrapper(block: BDMBlock) -> some View {
         if entry.hasChanges {
-            let accentColor = entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.tagSage
+            let accentColor = entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.diffAccent
             let tintColor = entry.status == .deleted ? MelonTheme.deletedTintBg : MelonTheme.diffTintBg
 
             HStack(spacing: 0) {
@@ -458,16 +463,30 @@ private struct ReaderBlockView: View {
                     .fill(accentColor)
                     .frame(width: 3)
                 readerSemanticContent(for: block)
-                    .padding(.horizontal, 14)
+                    .padding(.leading, 13)
+                    .padding(.trailing, 14)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .opacity(entry.status == .deleted ? 0.65 : 1.0)
             }
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(tintColor)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                DiffActionControlsView(
+                    entry: entry,
+                    showBaselineComparison: $showBaselineComparison,
+                    onAccept: onAccept,
+                    onRevert: onRevert
+                )
+                .padding(.top, 9)
+                .padding(.trailing, 12)
+                .opacity(showFloatingReviewBar ? 1.0 : 0.0)
+                .allowsHitTesting(showFloatingReviewBar)
+                .animation(.easeInOut(duration: 0.14), value: showFloatingReviewBar)
+            }
         } else {
             readerSemanticContent(for: block)
         }
@@ -480,43 +499,40 @@ private struct ReaderBlockView: View {
             readerMetaBar(block: block)
 
         case .summary:
-            VStack(alignment: .leading, spacing: 8) {
-                Text(inlineAttributed(block.content))
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(Color(hex: 0x3A3A37))
-                    .lineSpacing(4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                Divider().overlay(MelonTheme.hairline.opacity(0.8))
-            }
+            Text(editorialAttributed(block.content))
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(MelonTheme.secondaryText)
+                .lineSpacing(4.5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
 
         case .discipline:
             HStack(alignment: .top, spacing: 0) {
                 Rectangle()
-                    .fill(MelonTheme.keyAmber.opacity(0.75))
+                    .fill(MelonTheme.accentTeal.opacity(0.7))
                     .frame(width: 3)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("核心纪律")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(MelonTheme.keyAmber)
-                    Text(inlineAttributed(block.content))
+                        .foregroundStyle(MelonTheme.accentGreenText)
+                    Text(editorialAttributed(block.content))
                         .font(MelonTheme.bodyFont)
                         .foregroundStyle(MelonTheme.bodyCharcoal)
-                        .lineSpacing(3.5)
+                        .lineSpacing(4)
                         .textSelection(.enabled)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(MelonTheme.disciplineBg)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
         case .decision:
-            readerDecisionCard(block: block)
+            readerDecisionRow(block: block)
 
         case .specs, .io:
             readerSpecSection(block: block)
@@ -544,21 +560,21 @@ private struct ReaderBlockView: View {
         let knownKeys: Set<String> = ["title", "标题", "status", "状态", "owner", "负责人", "updated", "更新日期", "更新时间", "tags", "标签"]
         let extraPairs = block.keyValues.filter { !knownKeys.contains($0.key.lowercased()) }
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 if let status, !status.isEmpty {
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(MelonTheme.tagSage)
-                            .frame(width: 6, height: 6)
+                            .fill(MelonTheme.accentTeal)
+                            .frame(width: 5.5, height: 5.5)
                         Text(status)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(MelonTheme.tagSage)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(MelonTheme.accentGreenText)
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 2.5)
                     .background(
-                        Capsule().fill(MelonTheme.tagSage.opacity(0.11))
+                        Capsule().fill(MelonTheme.accentTealSoft)
                     )
                 }
 
@@ -583,15 +599,15 @@ private struct ReaderBlockView: View {
                 }
 
                 if !tags.isEmpty {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         ForEach(tags, id: \.self) { tag in
                             Text("#\(tag)")
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 11))
                                 .foregroundStyle(MelonTheme.secondaryText)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
                                         .fill(MelonTheme.disciplineBg)
                                 )
                         }
@@ -606,7 +622,7 @@ private struct ReaderBlockView: View {
                             Text(kv.key)
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(MelonTheme.mutedText)
-                                .frame(width: 88, alignment: .leading)
+                                .frame(width: 92, alignment: .leading)
                             Text(kv.value)
                                 .font(.system(size: 13))
                                 .foregroundStyle(MelonTheme.bodyCharcoal)
@@ -617,117 +633,115 @@ private struct ReaderBlockView: View {
                 .padding(.top, 2)
             }
         }
-        .padding(.bottom, 2)
     }
 
-    /// Clean structured editorial card for `<decision>` (no raw tags)
-    private func readerDecisionCard(block: BDMBlock) -> some View {
+    /// Clean borderless 2-column editorial layout for `<decision>` (matches reference typography)
+    private func readerDecisionRow(block: BDMBlock) -> some View {
         let titleKV = block.keyValues.first(where: {
             let k = $0.key.lowercased()
             return k == "标题" || k == "title"
         })
         let otherKVs = block.keyValues.filter { $0.id != titleKV?.id }
+        let parsedTitle = splitDecisionTitle(titleKV?.value ?? "")
+        let leftColumnWidth: CGFloat = 92
 
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 7) {
-                Text("决策")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(MelonTheme.tagSage)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(MelonTheme.tagSage.opacity(0.11))
-                    )
-                if let titleKV {
-                    Text(titleKV.value)
-                        .font(.system(size: 14, weight: .semibold))
+            if titleKV != nil {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(parsedTitle.prefix ?? "决策")
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(MelonTheme.accentGreenText)
+                        .frame(width: leftColumnWidth, alignment: .leading)
+                        .textSelection(.enabled)
+
+                    Text(parsedTitle.title)
+                        .font(.system(size: 15.5, weight: .semibold))
                         .foregroundStyle(MelonTheme.titleInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                 }
+                .padding(.bottom, 1)
             }
 
             if !otherKVs.isEmpty {
-                VStack(alignment: .leading, spacing: 4.5) {
+                VStack(alignment: .leading, spacing: 5) {
                     ForEach(otherKVs) { kv in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(kv.key)
-                                .font(.system(size: 12.5, weight: .medium))
+                                .font(.system(size: 12.5, weight: .regular))
                                 .foregroundStyle(MelonTheme.mutedText)
-                                .frame(width: 56, alignment: .leading)
-                            Text(inlineAttributed(kv.value))
+                                .frame(width: leftColumnWidth, alignment: .leading)
+                            Text(editorialAttributed(kv.value))
                                 .font(MelonTheme.bodyFont)
                                 .foregroundStyle(MelonTheme.bodyCharcoal)
-                                .lineSpacing(3.5)
+                                .lineSpacing(4)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
                         }
                     }
                 }
             } else if titleKV == nil {
-                Text(inlineAttributed(block.content))
+                Text(editorialAttributed(block.content))
                     .font(MelonTheme.bodyFont)
                     .foregroundStyle(MelonTheme.bodyCharcoal)
-                    .lineSpacing(3.5)
+                    .lineSpacing(4)
                     .textSelection(.enabled)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(MelonTheme.cardBg)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(MelonTheme.hairline, lineWidth: 1)
-                )
-                .shadow(color: Color.black.opacity(0.025), radius: 4, y: 1.5)
-        )
     }
 
-    /// Quiet borderless 2-column specification section for `<specs>` and `<io>`
+    private func splitDecisionTitle(_ raw: String) -> (prefix: String?, title: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let spaceIdx = trimmed.firstIndex(of: " ") else {
+            return (nil, trimmed)
+        }
+        let head = String(trimmed[..<spaceIdx])
+        let rest = String(trimmed[trimmed.index(after: spaceIdx)...]).trimmingCharacters(in: .whitespaces)
+        // Match IDs like ADR-001, RFC-12, DEC-03
+        let isCodePrefix = head.contains("-") && head.count <= 14 && head.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+        if isCodePrefix && !rest.isEmpty {
+            return (head, rest)
+        }
+        return (nil, trimmed)
+    }
+
+    /// Clean borderless 2-column specification section for `<specs>` and `<io>`
     private func readerSpecSection(block: BDMBlock) -> some View {
         let title = block.kind == .specs ? "规格参数" : "输入输出"
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 14.5, weight: .semibold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(MelonTheme.titleInk)
 
             if !block.keyValues.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(block.keyValues.enumerated()), id: \.element.id) { idx, kv in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(block.keyValues) { kv in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(kv.key)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(MelonTheme.secondaryText)
-                                .frame(width: 136, alignment: .leading)
+                                .font(.system(size: 12.5, weight: .regular))
+                                .foregroundStyle(MelonTheme.mutedText)
+                                .frame(width: 112, alignment: .leading)
                                 .textSelection(.enabled)
-                            Text(inlineAttributed(kv.value))
+                            Text(editorialAttributed(kv.value))
                                 .font(MelonTheme.bodyFont)
                                 .foregroundStyle(MelonTheme.bodyCharcoal)
                                 .lineSpacing(3.5)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
                         }
-                        .padding(.vertical, 5)
-                        if idx < block.keyValues.count - 1 {
-                            Divider().overlay(MelonTheme.hairline.opacity(0.75))
-                        }
                     }
                 }
             } else {
-                Text(inlineAttributed(block.content))
+                Text(editorialAttributed(block.content))
                     .font(MelonTheme.bodyFont)
                     .foregroundStyle(MelonTheme.bodyCharcoal)
-                    .lineSpacing(3.5)
+                    .lineSpacing(4)
                     .textSelection(.enabled)
             }
         }
-        .padding(.top, 2)
     }
 
-    /// Clean section heading + readable items for `<pitfalls>`, `<sources>`, `<open_questions>`, `<log>`, `<custom>`
+    /// Clean section heading + compact items for `<pitfalls>`, `<sources>`, `<open_questions>`, `<log>`, `<custom>`
     private func readerTitledSection(block: BDMBlock) -> some View {
         let heading: String = {
             switch block.kind {
@@ -744,9 +758,9 @@ private struct ReaderBlockView: View {
             .map(String.init)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 7) {
             Text(heading)
-                .font(.system(size: 14.5, weight: .semibold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(MelonTheme.titleInk)
 
             VStack(alignment: .leading, spacing: 4) {
@@ -757,25 +771,24 @@ private struct ReaderBlockView: View {
                             Text("•")
                                 .font(MelonTheme.bodyFont)
                                 .foregroundStyle(MelonTheme.mutedText)
-                            Text(inlineAttributed(String(trimmed.dropFirst(2))))
+                            Text(editorialAttributed(String(trimmed.dropFirst(2))))
                                 .font(MelonTheme.bodyFont)
                                 .foregroundStyle(MelonTheme.bodyCharcoal)
-                                .lineSpacing(3.5)
+                                .lineSpacing(4)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
                         }
                     } else {
-                        Text(inlineAttributed(trimmed))
+                        Text(editorialAttributed(trimmed))
                             .font(MelonTheme.bodyFont)
                             .foregroundStyle(MelonTheme.bodyCharcoal)
-                            .lineSpacing(3.5)
+                            .lineSpacing(4)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
                     }
                 }
             }
         }
-        .padding(.top, 2)
     }
 }
 
@@ -887,7 +900,7 @@ private struct BDMEditBlockView: View {
         }
 
         if entry.hasChanges {
-            let accentColor = entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.tagSage
+            let accentColor = entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.diffAccent
             let tintColor = entry.status == .deleted ? MelonTheme.deletedTintBg : MelonTheme.diffTintBg
 
             HStack(spacing: 0) {
@@ -1026,24 +1039,24 @@ private struct DiffActionControlsView: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             Text(statusLabel)
                 .font(.system(size: 11.5))
                 .foregroundStyle(MelonTheme.mutedText)
+
+            Rectangle()
+                .fill(MelonTheme.hairline)
+                .frame(width: 1, height: 11)
 
             if entry.status == .modified {
                 Button {
                     showBaselineComparison.toggle()
                 } label: {
                     Text(showBaselineComparison ? "隐藏原稿" : "对比")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(MelonTheme.secondaryText)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(MelonTheme.activePill.opacity(0.75))
-                        )
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
                 }
                 .buttonStyle(.plain)
             }
@@ -1053,10 +1066,10 @@ private struct DiffActionControlsView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 3.5)
+                    .padding(.vertical, 3)
                     .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(MelonTheme.tagSage)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(MelonTheme.accentTeal)
                     )
             }
             .buttonStyle(.plain)
@@ -1065,15 +1078,17 @@ private struct DiffActionControlsView: View {
                 Text("还原")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(MelonTheme.secondaryText)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(MelonTheme.activePill)
-                    )
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
             }
             .buttonStyle(.plain)
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(MelonTheme.diffTintBg.opacity(0.95))
+        )
     }
 }
 
@@ -1249,4 +1264,28 @@ private func inlineAttributed(_ raw: String) -> AttributedString {
         return parsed
     }
     return AttributedString(raw)
+}
+
+/// Editorial inline typography helper that highlights backtick code spans and common technical tokens
+/// (e.g. `.md`, `expectedDocHash`, `rename`) with a subtle warm-gray monospace pill background.
+private func editorialAttributed(_ raw: String) -> AttributedString {
+    var processed = raw
+    // Auto-wrap bare technical tokens like `.md`, `expectedDocHash`, `rename` if not already backticked
+    let autoCodeTokens = [".md", "expectedDocHash", "rename"]
+    for token in autoCodeTokens {
+        let wrapped = "`\(token)`"
+        if processed.contains(token) && !processed.contains(wrapped) {
+            processed = processed.replacingOccurrences(of: token, with: wrapped)
+        }
+    }
+
+    var attributed = inlineAttributed(processed)
+    for run in attributed.runs {
+        if run.inlinePresentationIntent?.contains(.code) == true {
+            attributed[run.range].font = .system(size: 12.5, design: .monospaced)
+            attributed[run.range].backgroundColor = MelonTheme.inlineCodeBg
+            attributed[run.range].foregroundColor = MelonTheme.bodyCharcoal
+        }
+    }
+    return attributed
 }

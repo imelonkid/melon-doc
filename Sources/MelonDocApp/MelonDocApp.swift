@@ -56,15 +56,20 @@ final class MelonDocAppDelegate: NSObject, NSApplicationDelegate {
                 window.titlebarAppearsTransparent = true
                 window.backgroundColor = MelonTheme.nsPaperBg
                 window.isMovableByWindowBackground = false
+            }
+        }
 
-                let args = CommandLine.arguments
-                if let idx = args.firstIndex(of: "--capture-ui"), idx + 1 < args.count {
-                    let outPath = args[idx + 1]
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                        Self.captureWindow(window, to: outPath)
-                        NSApp.terminate(nil)
-                    }
+        let args = CommandLine.arguments
+        if let idx = args.firstIndex(of: "--capture-ui"), idx + 1 < args.count {
+            let outPath = args[idx + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if let window = NSApp.windows.first(where: { $0.frame.width > 400 }) ?? NSApp.windows.first {
+                    window.titleVisibility = .hidden
+                    window.titlebarAppearsTransparent = true
+                    window.backgroundColor = MelonTheme.nsPaperBg
+                    Self.captureWindow(window, to: outPath)
                 }
+                NSApp.terminate(nil)
             }
         }
     }

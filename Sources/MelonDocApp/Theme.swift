@@ -2,58 +2,63 @@ import AppKit
 import SwiftUI
 
 enum MelonTheme {
-    // MARK: - Snap AI Warm Cream & Deep Forest Teal Editorial Palette
+    // MARK: - Warm Cream + Fresh Light Sage-Mint Green Editorial Palette
     static let sidebarBg = Color(hex: 0xF4F1E8)
     static let paperBg = Color(hex: 0xF7F5EE)
     static let cardBg = Color(hex: 0xFCFBF7)
     static let panelBg = Color(hex: 0xF4F1E8)
     static let statusBarBg = Color(hex: 0xF4F1E8)
-    static let hairline = Color(hex: 0xE8E4D9)
+    static let hairline = Color(hex: 0xE8E4DA)
     static let activePill = Color(hex: 0xEAE7DE)
     static let hoverPill = Color(hex: 0xEFECE3)
 
-    /// Primary Accent — Deep Forest Teal (#1B6B63)
-    static let accentTeal = Color(hex: 0x1B6B63)
-    static let accentTealHover = Color(hex: 0x15564F)
-    static let accentTealSoft = Color(hex: 0xE6F1EF)
+    /// Primary Accent — Fresh Light Sage-Mint Green (#47A882)
+    static let accentTeal = Color(hex: 0x47A882)
+    static let accentTealHover = Color(hex: 0x3B9672)
+    static let accentTealSoft = Color(hex: 0xE6F5EE)
+    static let accentGreenText = Color(hex: 0x2F8564)
+    static let accentGreenBorder = Color(hex: 0xBFE5D4)
 
-    /// Notebook Spine Accents
-    static let spineTeal = Color(hex: 0x1B6B63)
-    static let spineTerracotta = Color(hex: 0xB85C4F)
-    static let spineAmber = Color(hex: 0xB07D3B)
-    static let spineSlate = Color(hex: 0x3D6585)
+    /// Notebook Spine Accents (softer, lighter editorial tones)
+    static let spineTeal = Color(hex: 0x47A882)
+    static let spineTerracotta = Color(hex: 0xCE776B)
+    static let spineAmber = Color(hex: 0xC6934B)
+    static let spineSlate = Color(hex: 0x5A84A2)
 
-    /// BDM 3-Color Semantic Tokens (aligned with Forest Teal & Warm Ink)
-    static let tagSage = Color(hex: 0x1B6B63)
+    /// BDM 3-Color Semantic Tokens
+    static let tagSage = Color(hex: 0x2F8564)
     static let keyAmber = Color(hex: 0x9A5B13)
     static let bodyCharcoal = Color(hex: 0x1F2421)
     static let titleInk = Color(hex: 0x1F2421)
-    static let mutedText = Color(hex: 0x6E736E)
+    static let mutedText = Color(hex: 0x7A7D78)
     static let secondaryText = Color(hex: 0x4E544F)
 
-    /// Discipline highlight & focused edit surfaces
+    /// Discipline highlight, inline code pill & focused edit surfaces
     static let disciplineBg = Color(hex: 0xEFECE2)
+    static let inlineCodeBg = Color(hex: 0xECEAE3)
     static let focusedEditBg = Color(hex: 0xECE8DC)
-    /// Subtle teal tint for pending Agent diff blocks
-    static let diffTintBg = Color(hex: 0xEDF4F2)
-    /// Subtle rose tint for deleted blocks awaiting review
-    static let deletedTintBg = Color(hex: 0xF8EFEF)
-    static let deletedAccent = Color(hex: 0xB85C4F)
 
-    /// Review badge palette
-    static let reviewBadgeBg = Color(hex: 0xE6F1EF)
-    static let reviewBadgeText = Color(hex: 0x1B6B63)
+    /// Soft Pale Pink / Light Red for Pending-Approval Agent Diff Blocks
+    static let diffTintBg = Color(hex: 0xFDF1F1)
+    static let diffAccent = Color(hex: 0xDF8A90)
+    /// Subtle rose tint for deleted blocks awaiting review
+    static let deletedTintBg = Color(hex: 0xFBE9E9)
+    static let deletedAccent = Color(hex: 0xCF6A71)
+
+    /// Review badge palette (soft rose matching pending-approval blocks)
+    static let reviewBadgeBg = Color(hex: 0xFDF1F1)
+    static let reviewBadgeText = Color(hex: 0xB8565E)
 
     /// Agent icon accent
-    static let agentAccent = Color(hex: 0x1B6B63)
+    static let agentAccent = Color(hex: 0x47A882)
 
     // MARK: - AppKit NSColor counterparts (for NSTextView syntax highlighting)
     static let nsPaperBg = NSColor(hex: 0xF7F5EE)
-    static let nsTagSage = NSColor(hex: 0x1B6B63)
+    static let nsTagSage = NSColor(hex: 0x2F8564)
     static let nsKeyAmber = NSColor(hex: 0x9A5B13)
     static let nsBodyCharcoal = NSColor(hex: 0x1F2421)
     static let nsTitleInk = NSColor(hex: 0x1F2421)
-    static let nsMutedText = NSColor(hex: 0x6E736E)
+    static let nsMutedText = NSColor(hex: 0x7A7D78)
     static let nsCodeBg = NSColor(hex: 0xEFECE2)
 
     // MARK: - Editorial Typography
