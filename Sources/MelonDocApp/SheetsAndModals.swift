@@ -311,3 +311,107 @@ struct NewNoteSheet: View {
         .background(MelonTheme.paperBg)
     }
 }
+
+// MARK: - AI Model & Streaming API Settings Sheet
+
+struct AIModelSettingsSheet: View {
+    @ObservedObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.bdmTheme) private var theme
+
+    @State private var baseURL: String = ""
+    @State private var apiKey: String = ""
+    @State private var model: String = ""
+    @State private var customCLICommand: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("AI 模型与流式接口设置")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(theme.titleInk)
+                    Text("支持任意 OpenAI 兼容接口（SSE 流式输出），未配置时自动降级为本地 FTS5 检索与 BDM 块级维护。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.mutedText)
+                }
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("API Base URL")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+                TextField("https://api.openai.com/v1", text: $baseURL)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("API Key（仅保存在本机 UserDefaults，不写入知识库）")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+                SecureField("sk-...", text: $apiKey)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("模型名称 (Model)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+                TextField("gpt-4o-mini / claude-sonnet-4 / deepseek-chat", text: $model)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+            }
+
+            Divider().overlay(theme.hairline)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("或配置本地 CLI Agent 命令（可选，API Key 留空时生效）")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+                TextField("例如：claude -p \"$MELON_DOC_PROMPT\"", text: $customCLICommand)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+            }
+
+            HStack {
+                Button("恢复本地模式") {
+                    apiKey = ""
+                    customCLICommand = ""
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+
+                Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+
+                Button("保存配置") {
+                    state.saveAISettings(AIModelSettings(
+                        baseURL: baseURL,
+                        apiKey: apiKey,
+                        model: model,
+                        customCLICommand: customCLICommand
+                    ))
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(theme.accent)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 4)
+        }
+        .padding(22)
+        .frame(width: 500)
+        .background(theme.paperBg)
+        .onAppear {
+            baseURL = state.aiSettings.baseURL
+            apiKey = state.aiSettings.apiKey
+            model = state.aiSettings.model
+            customCLICommand = state.aiSettings.customCLICommand
+        }
+    }
+}

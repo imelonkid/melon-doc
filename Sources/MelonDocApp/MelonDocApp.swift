@@ -40,6 +40,8 @@ struct MelonDocRootView: View {
             StatusBarView(state: state)
         }
         .background(state.theme.paperBg)
+        .background(WindowChromeConfigurator(backgroundColor: state.theme.nsPaperBg))
+        .ignoresSafeArea(.container, edges: .top)
         .environment(\.bdmTheme, state.theme)
         .preferredColorScheme(state.theme.colorScheme)
         .id(state.themeID)
@@ -53,6 +55,9 @@ struct MelonDocRootView: View {
                     .environment(\.bdmTheme, state.theme)
             case .newNote:
                 NewNoteSheet(state: state)
+                    .environment(\.bdmTheme, state.theme)
+            case .aiModelSettings:
+                AIModelSettingsSheet(state: state)
                     .environment(\.bdmTheme, state.theme)
             }
         }
@@ -92,16 +97,44 @@ struct MelonDocRootView: View {
     }
 }
 
+/// Configures the hosting macOS `NSWindow` so the native traffic lights sit seamlessly inside
+/// the warm cream sidebar without a separate gray titlebar above the app.
+private struct WindowChromeConfigurator: NSViewRepresentable {
+    let backgroundColor: NSColor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            Self.configure(view.window, backgroundColor: backgroundColor)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            Self.configure(nsView.window, backgroundColor: backgroundColor)
+        }
+    }
+
+    static func configure(_ window: NSWindow?, backgroundColor: NSColor) {
+        guard let window else { return }
+        window.styleMask.insert(.fullSizeContentView)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.toolbar = nil
+        window.backgroundColor = backgroundColor
+        window.isMovableByWindowBackground = false
+        window.standardWindowButton(.closeButton)?.superview?.wantsLayer = true
+    }
+}
+
 final class MelonDocAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.async {
             if let window = NSApp.windows.first {
-                window.titleVisibility = .hidden
-                window.titlebarAppearsTransparent = true
-                window.backgroundColor = MelonTheme.nsPaperBg
-                window.isMovableByWindowBackground = false
+                WindowChromeConfigurator.configure(window, backgroundColor: MelonTheme.nsPaperBg)
             }
         }
 
@@ -110,9 +143,7 @@ final class MelonDocAppDelegate: NSObject, NSApplicationDelegate {
             let outPath = args[idx + 1]
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 if let window = NSApp.windows.first(where: { $0.frame.width > 400 }) ?? NSApp.windows.first {
-                    window.titleVisibility = .hidden
-                    window.titlebarAppearsTransparent = true
-                    window.backgroundColor = MelonTheme.nsPaperBg
+                    WindowChromeConfigurator.configure(window, backgroundColor: MelonTheme.nsPaperBg)
                     Self.captureWindow(window, to: outPath)
                 }
                 NSApp.terminate(nil)
@@ -121,11 +152,12 @@ final class MelonDocAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private static func captureWindow(_ window: NSWindow, to path: String) {
-        guard let contentView = window.contentView else { return }
-        contentView.layoutSubtreeIfNeeded()
-        let bounds = contentView.bounds
-        guard let rep = contentView.bitmapImageRepForCachingDisplay(in: bounds) else { return }
-        contentView.cacheDisplay(in: bounds, to: rep)
+        // Capture the full NSThemeFrame (contentView.superview) so native macOS traffic lights are included!
+        guard let targetView = window.contentView?.superview ?? window.contentView else { return }
+        targetView.layoutSubtreeIfNeeded()
+        let bounds = targetView.bounds
+        guard let rep = targetView.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        targetView.cacheDisplay(in: bounds, to: rep)
         if let png = rep.representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: path))
         }
@@ -145,8 +177,8 @@ struct MelonDocApp: App {
             MelonDocRootView(state: state)
                 .frame(minWidth: 960, minHeight: 620)
         }
-        .defaultSize(width: 1220, height: 780)
-        .windowStyle(.titleBar)
+        .defaultSize(width: 1260, height: 800)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("新建 BDM 文档…") {

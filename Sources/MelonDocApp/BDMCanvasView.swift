@@ -222,7 +222,8 @@ struct BDMCanvasView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, (!state.isSidebarVisible && !state.isSecondaryVisible) ? 78 : 14)
+        .padding(.trailing, 14)
         .frame(height: 38)
         .background(MelonTheme.paperBg)
     }

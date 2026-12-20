@@ -1,410 +1,707 @@
+import AppKit
 import MelonDocCore
 import SwiftUI
 
+/// True Standard Top-Middle-Bottom AI Chat Workspace matching the redesigned mockup,
+/// backed by persistent `ChatStore` sessions, OpenAI-compatible SSE streaming, and local BDM v2.0 maintenance.
 struct MainChatView: View {
     @ObservedObject var state: AppState
-    @State private var showCLIConfig: Bool = false
-    @State private var cliCommandDraft: String = ""
+    @Environment(\.bdmTheme) private var theme
 
-    private var dateEyebrow: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "EEE · MMM d"
-        return "\(formatter.string(from: Date()).uppercased()) · \(state.workspaceName.uppercased())"
+    @State private var rolePromptDraft: String = ""
+    @State private var newTopicTitleDraft: String = ""
+    @State private var isAddingTopic: Bool = false
+
+    private var needsTrafficLightLeadingInset: Bool {
+        !state.isSidebarVisible && !state.isSecondaryVisible
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Subtle top utility strip when sidebar is collapsed or CLI config is toggled
-            if !state.isSidebarVisible || showCLIConfig {
-                topUtilityStrip
-                Divider().overlay(MelonTheme.hairline)
+        HStack(spacing: 0) {
+            // Center Standard Top-Middle-Bottom Chat Stage
+            VStack(spacing: 0) {
+                chatTopHeader
+                Divider().overlay(theme.hairline)
+
+                // Middle Scrolling Message Stream
+                chatMessageStream
+
+                // Bottom Fixed Multi-Line Composer
+                bottomComposer
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.paperBg)
 
-            // Pinned Compact Editorial Header + Floating White AI Chat Input Bar
-            VStack(alignment: .leading, spacing: 11) {
-                editorialHeader
-                floatingChatInputBar
-                quickActionRow
-            }
-            .frame(maxWidth: 820, alignment: .leading)
-            .padding(.horizontal, 28)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .background(MelonTheme.paperBg)
-
-            Divider().overlay(MelonTheme.hairline.opacity(0.7))
-
-            // Scrollable Content: Continuing Card, Conversation Thread, Notebooks Grid
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        continuingCard
-
-                        if let thread = state.activeThread, !thread.messages.isEmpty {
-                            conversationSection(thread: thread)
-                        }
-
-                        notebooksGridSection
-                    }
-                    .frame(maxWidth: 820, alignment: .leading)
-                    .padding(.horizontal, 28)
-                    .padding(.top, 14)
-                    .padding(.bottom, 28)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                }
-                .background(MelonTheme.paperBg)
-                .onChange(of: state.activeThread?.messages.count) { _, _ in
-                    if let lastID = state.activeThread?.messages.last?.id {
-                        proxy.scrollTo(lastID, anchor: .bottom)
-                    }
-                }
+            // Collapsible Right Context Rail (~224pt)
+            if state.isChatContextRailVisible {
+                Divider().overlay(theme.hairline)
+                rightContextRail
+                    .transition(.move(edge: .trailing))
             }
         }
-        .background(MelonTheme.paperBg)
+        .background(theme.paperBg)
         .onAppear {
-            cliCommandDraft = state.customAgentCommand
+            rolePromptDraft = state.activeChatSession?.rolePrompt ?? ""
+        }
+        .onChange(of: state.selectedSessionID) { _, _ in
+            rolePromptDraft = state.activeChatSession?.rolePrompt ?? ""
         }
     }
 
-    // MARK: - Top Utility Strip (when sidebar collapsed or CLI config open)
+    // MARK: - Top Header
 
-    private var topUtilityStrip: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if !state.isSidebarVisible {
+    private var chatTopHeader: some View {
+        HStack(spacing: 10) {
+            if !state.isSidebarVisible {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        state.isSidebarVisible = true
+                    }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 13))
+                        .foregroundStyle(theme.secondaryText)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help("展开主导航栏 (⌘\\)")
+            }
+
+            if !state.isSecondaryVisible {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        state.isSecondaryVisible = true
+                    }
+                } label: {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.secondaryText)
+                        .frame(width: 22, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help("展开会话列表")
+            }
+
+            // Soft-green Spark Avatar
+            ZStack {
+                Circle()
+                    .fill(theme.accentSoft)
+                    .frame(width: 28, height: 28)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(theme.accentText)
+            }
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 7) {
+                    Text(state.activeChatSession?.title ?? "知识库维护助手")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(theme.titleInk)
+                        .lineLimit(1)
+
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            state.isSidebarVisible = true
-                        }
+                        state.activeModal = .aiModelSettings
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "sidebar.left")
-                                .font(.system(size: 12.5))
-                            Text("展开侧边栏")
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .foregroundStyle(MelonTheme.secondaryText)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(MelonTheme.activePill)
-                        )
+                        Text(state.aiSettings.displayBadge)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(theme.accentText)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                    .fill(theme.accentSoft)
+                            )
                     }
                     .buttonStyle(.plain)
-                    .help("展开侧边栏 (⌘\\)")
+                    .help("配置 OpenAI 兼容模型或本地 CLI Agent")
                 }
 
-                if showCLIConfig {
-                    Text("本地 CLI Agent:")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(MelonTheme.mutedText)
-                    TextField("留空使用内置知识库检索（如 claude -p \"$MELON_DOC_PROMPT\"）", text: $cliCommandDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11.5, design: .monospaced))
-                    Button("保存") {
-                        state.saveCustomAgentCommand(cliCommandDraft)
-                        state.showToast("已保存本地 Agent 命令")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .background(MelonTheme.sidebarBg)
-        }
-    }
-
-    // MARK: - Editorial Header (Compact)
-
-    private var editorialHeader: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(dateEyebrow)
-                    .font(MelonTheme.eyebrowFont)
-                    .tracking(1.3)
-                    .foregroundStyle(MelonTheme.mutedText)
-                Text("AI 知识库对话.")
-                    .font(.system(size: 24, weight: .bold, design: .serif))
-                    .foregroundStyle(MelonTheme.titleInk)
+                Text("已挂载本地知识库 · \(state.allMarkdownPaths.count) 篇文档")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.mutedText)
             }
 
             Spacer()
 
-            HStack(spacing: 8) {
-                if state.totalPendingCount > 0 {
-                    Button {
-                        state.activeModal = .changeHistory
-                    } label: {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(MelonTheme.diffAccent)
-                                .frame(width: 5.5, height: 5.5)
-                            Text("\(state.totalPendingCount) 处待审阅")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(MelonTheme.reviewBadgeText)
+            // Right utility icons: Context Rail Toggle + AI Model Settings Gear
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    state.isChatContextRailVisible.toggle()
+                }
+            } label: {
+                Image(systemName: "sidebar.right")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(state.isChatContextRailVisible ? theme.accentText : theme.secondaryText)
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.plain)
+            .help("切换右侧上下文栏")
+
+            Button {
+                state.activeModal = .aiModelSettings
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(theme.secondaryText)
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.plain)
+            .help("AI 模型与流式接口设置")
+        }
+        .padding(.leading, needsTrafficLightLeadingInset ? 78 : 16)
+        .padding(.trailing, 14)
+        .frame(height: 50)
+        .background(theme.paperBg)
+    }
+
+    // MARK: - Middle Scrolling Message Stream
+
+    private var chatMessageStream: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: true) {
+                let messages = state.activeChatSession?.messages ?? []
+                VStack(alignment: .leading, spacing: 18) {
+                    if messages.isEmpty {
+                        emptyChatPrompt
+                    } else {
+                        ForEach(messages) { msg in
+                            chatBubbleRow(msg)
+                                .id(msg.id)
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(MelonTheme.reviewBadgeBg))
                     }
-                    .buttonStyle(.plain)
-                }
 
-                Button {
-                    showCLIConfig.toggle()
-                } label: {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 12))
-                        .foregroundStyle(showCLIConfig ? MelonTheme.accentTeal : MelonTheme.mutedText)
-                        .frame(width: 26, height: 26)
-                        .background(
-                            Circle()
-                                .fill(MelonTheme.cardBg)
-                                .overlay(Circle().stroke(MelonTheme.hairline, lineWidth: 1))
-                        )
+                    if state.isAgentRunning && (messages.last?.role != .assistant || (messages.last?.content.isEmpty ?? true)) {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在思考与检索知识库…")
+                                .font(.system(size: 12))
+                                .foregroundStyle(theme.mutedText)
+                        }
+                        .padding(.leading, 38)
+                    }
                 }
-                .buttonStyle(.plain)
-                .help("配置外部 CLI Agent 命令")
-
-                Button {
-                    state.openCurrentOrFirstDocument()
-                } label: {
-                    Text("M")
-                        .font(.system(size: 12.5, weight: .bold, design: .serif))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(MelonTheme.accentTeal))
+                .padding(.horizontal, 24)
+                .padding(.vertical, 20)
+                .frame(maxWidth: 780, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .onChange(of: state.activeChatSession?.messages.count) { _, _ in
+                if let lastID = state.activeChatSession?.messages.last?.id {
+                    proxy.scrollTo(lastID, anchor: .bottom)
                 }
-                .buttonStyle(.plain)
-                .help("打开当前文档阅读视图")
             }
         }
     }
 
-    // MARK: - Floating White AI Chat Input Bar
+    private var emptyChatPrompt: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("开始与本地知识库对话")
+                .font(.system(size: 17, weight: .semibold, design: .serif))
+                .foregroundStyle(theme.titleInk)
+            Text("可直接提问检索 FTS5 索引，下达 BDM v2.0 块级更新指令，或点击右上角 ⚙️ 接入 OpenAI 兼容流式大模型。")
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.mutedText)
+                .lineSpacing(4)
 
-    private var floatingChatInputBar: some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 1, style: .continuous)
-                .fill(MelonTheme.accentTeal)
-                .frame(width: 2, height: 18)
-
-            TextField("向 AI Agent 提问、检索文档或下达块级维护指令…", text: $state.agentInputText)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13.5, design: .serif))
-                .foregroundStyle(MelonTheme.bodyCharcoal)
-                .onSubmit {
-                    state.sendAgentInstruction()
-                }
-
-            Button {
-                state.sendAgentInstruction()
-            } label: {
-                Image(systemName: state.isAgentRunning ? "ellipsis" : "arrow.up")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Color.white)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        Circle()
-                            .fill(MelonTheme.accentTeal)
-                            .shadow(color: MelonTheme.accentTeal.opacity(0.25), radius: 3, y: 1)
-                    )
+            HStack(spacing: 8) {
+                starterChip("帮我检查架构决策记录，更新 ADR-002 结论")
+                starterChip("检索布鲁姆 2 西格玛效应核心结论")
             }
-            .buttonStyle(.plain)
-            .disabled(state.agentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.isAgentRunning)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(MelonTheme.inputBg)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(theme.cardBg)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(MelonTheme.hairline, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(theme.hairline, lineWidth: 1)
                 )
-                .shadow(color: Color.black.opacity(0.045), radius: 8, y: 2)
         )
     }
 
-    // MARK: - Quick Action Chips
-
-    private var quickActionRow: some View {
-        HStack(spacing: 7) {
-            quickChip(icon: "checklist", title: "总结空间待审阅变更") {
-                state.runQuickSummaryPendingChanges()
-            }
-            quickChip(icon: "magnifyingglass", title: "检索架构决策") {
-                state.runQuickSearchArchitectureDecisions()
-            }
-            quickChip(icon: "wand.and.stars", title: "模拟 Agent 更新文档块") {
-                state.simulateAgentUpdateDecision(switchToDocument: false)
-            }
-            Spacer()
-        }
-    }
-
-    private func quickChip(icon: String, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4.5) {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(MelonTheme.accentTeal)
-                Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(MelonTheme.secondaryText)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(
-                Capsule()
-                    .fill(MelonTheme.cardBg)
-                    .overlay(Capsule().stroke(MelonTheme.hairline, lineWidth: 1))
-            )
+    private func starterChip(_ text: String) -> some View {
+        Button {
+            state.agentInputText = text
+            state.sendPersistentChatMessage()
+        } label: {
+            Text(text)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.accentText)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(theme.accentSoft)
+                )
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - Continuing / Pending Diff Paper Card (Compact Snap AI Ruled Card)
+    // MARK: - Message Bubbles (User Right / Assistant Left + Inline Diff Cards)
 
-    private var continuingCard: some View {
-        let firstPendingReview = state.allPendingReviews.first
-        let firstPendingEntry = firstPendingReview?.pendingEntries.first
+    @ViewBuilder
+    private func chatBubbleRow(_ msg: ChatMessage) -> some View {
+        if msg.role == .user {
+            HStack(alignment: .top, spacing: 10) {
+                Spacer(minLength: 60)
 
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(firstPendingReview != nil ? "CONTINUING · PENDING REVIEW" : "CONTINUING")
-                .font(MelonTheme.eyebrowFont)
-                .tracking(1.3)
-                .foregroundStyle(MelonTheme.mutedText)
+                Text(msg.content)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(theme.bodyInk)
+                    .lineSpacing(4)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(theme.accentSoft)
+                    )
 
-            ZStack(alignment: .topLeading) {
-                // Subtle horizontal ruled paper lines
-                VStack(spacing: 21) {
-                    ForEach(0..<4, id: \.self) { _ in
-                        Rectangle()
-                            .fill(MelonTheme.hairline.opacity(0.55))
-                            .frame(height: 0.75)
+                ZStack {
+                    Circle()
+                        .fill(theme.activePill)
+                        .frame(width: 28, height: 28)
+                    Image(systemName: "person.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.secondaryText)
+                }
+            }
+        } else {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(theme.accentSoft)
+                        .frame(width: 28, height: 28)
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.accentText)
+                }
+                .padding(.top, 16)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(formatTimestamp(msg.timestamp))
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(theme.mutedText)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        ChatMarkdownContentView(markdown: msg.content)
+
+                        // Inline Pale-Pink Pending Block Diff Cards
+                        ForEach(msg.diffRefs) { ref in
+                            inlineDiffReviewCard(ref: ref)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(theme.cardBg)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .stroke(theme.hairline, lineWidth: 1)
+                            )
+                            .shadow(color: Color.black.opacity(0.025), radius: 5, y: 1.5)
+                    )
+                }
+            }
+        }
+    }
+
+    private func inlineDiffReviewCard(ref: ChatBlockDiffRef) -> some View {
+        let isPending = state.allPendingReviews.contains { review in
+            review.relativePath == ref.relativePath
+                && review.pendingEntries.contains(where: { $0.blockID == ref.blockID })
+        }
+
+        return HStack(spacing: 0) {
+            Rectangle()
+                .fill(isPending ? theme.diffAccent : theme.accent)
+                .frame(width: 3)
+
+            HStack(spacing: 8) {
+                Text("\(isPending ? "待审阅" : "已同步") · \(ref.relativePath) · @\(ref.blockID)")
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(isPending ? theme.reviewBadgeText : theme.accentText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 6)
+
+                Button("查看文档") {
+                    state.selectDocument(
+                        relativePath: ref.relativePath,
+                        recordHistory: true,
+                        focusBlockID: ref.blockID
+                    )
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(theme.secondaryText)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(theme.cardBg)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .stroke(theme.hairline, lineWidth: 1)
+                        )
+                )
+
+                if isPending {
+                    Button("接受") {
+                        state.acceptBlock(ref.blockID, in: ref.relativePath)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(theme.accent)
+                    )
+
+                    Button("还原") {
+                        state.revertBlock(ref.blockID, in: ref.relativePath)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(theme.secondaryText)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(theme.activePill)
+                    )
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isPending ? theme.diffTintBg : theme.accentSoft.opacity(0.6))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    // MARK: - Bottom Fixed Multi-Line Composer
+
+    private var bottomComposer: some View {
+        let mounted = state.activeChatSession?.mountedDocs ?? []
+
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                // Top Mini-Toolbar
+                HStack(spacing: 7) {
+                    Button {
+                        state.activeModal = .aiModelSettings
+                    } label: {
+                        Image(systemName: "cpu")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                    .buttonStyle(.plain)
+                    .help("模型配置")
+
+                    // Mounted document chips
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(mounted, id: \.self) { docPath in
+                                HStack(spacing: 4) {
+                                    Text("@\((docPath as NSString).lastPathComponent)")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(theme.accentText)
+                                    Button {
+                                        state.unmountDocumentInActiveChat(docPath)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundStyle(theme.accentText.opacity(0.75))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(theme.accentSoft)
+                                )
+                            }
+
+                            Menu {
+                                ForEach(state.allMarkdownPaths, id: \.self) { path in
+                                    Button(path) {
+                                        state.mountDocumentInActiveChat(path)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "at")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                    Text("引用文档")
+                                        .font(.system(size: 11))
+                                }
+                                .foregroundStyle(theme.mutedText)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                        }
+                    }
+
+                    Spacer()
+
+                    Button {
+                        state.clearCurrentChatMessages()
+                    } label: {
+                        Image(systemName: "eraser")
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.mutedText)
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空当前对话消息")
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+
+                Divider().overlay(theme.hairline.opacity(0.7))
+
+                // Multi-line AppKit NSTextView Composer (`Enter` sends, `⇧Enter` newline)
+                ChatComposerEditor(
+                    text: $state.agentInputText,
+                    placeholder: "输入消息，使用 @ 引用知识库文档…",
+                    theme: theme,
+                    onSubmit: {
+                        if !state.isAgentRunning {
+                            state.sendPersistentChatMessage()
+                        }
+                    }
+                )
+                .frame(minHeight: 46, maxHeight: 96)
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+
+                // Bottom Footer: Shortcut hint + Send/Stop button
+                HStack(spacing: 10) {
+                    Spacer()
+                    Text("Enter 发送 · ⇧Enter 换行")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.mutedText)
+
+                    if state.isAgentRunning {
+                        Button("停止") {
+                            state.stopStreamingChat()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(theme.deletedAccent)
+                        )
+                    } else {
+                        Button("发送") {
+                            state.sendPersistentChatMessage()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(theme.accent)
+                        )
+                        .disabled(state.agentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .opacity(state.agentInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.55 : 1.0)
                     }
                 }
-                .padding(.top, 34)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(theme.inputBg)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(theme.hairline, lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.035), radius: 6, y: 2)
+            )
+            .frame(maxWidth: 780)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 6)
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity)
+        .background(theme.paperBg)
+    }
 
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 6) {
-                        Text(firstPendingReview != nil ? "AGENT UPDATE · 待审阅" : "KNOWLEDGE BASE · READY")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .tracking(1.1)
-                            .foregroundStyle(firstPendingReview != nil ? MelonTheme.reviewBadgeText : MelonTheme.accentGreenText)
-                        Image(systemName: firstPendingReview != nil ? "checkmark.seal.fill" : "sparkles")
-                            .font(.system(size: 10))
-                            .foregroundStyle(firstPendingReview != nil ? MelonTheme.diffAccent : MelonTheme.accentTeal)
+    // MARK: - Collapsible Right Context Rail (~224pt)
+
+    private var rightContextRail: some View {
+        let session = state.activeChatSession
+
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                // 1. Role Prompt
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("角色设定 (Role Prompt)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(theme.titleInk)
+
+                    TextEditor(text: $rolePromptDraft)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.secondaryText)
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 68, maxHeight: 110)
+                        .padding(6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(theme.cardBg)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .stroke(theme.hairline, lineWidth: 1)
+                                )
+                        )
+                        .onChange(of: rolePromptDraft) { _, newValue in
+                            if newValue != state.activeChatSession?.rolePrompt {
+                                state.updateActiveRolePrompt(newValue)
+                            }
+                        }
+                }
+
+                // 2. Mounted Context Docs
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("挂载上下文")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.titleInk)
                         Spacer()
-                        Text(firstPendingReview?.relativePath ?? (state.currentDocument?.relativePath ?? "本地空间"))
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(MelonTheme.mutedText)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(MelonTheme.disciplineBg)
-                            )
+                        Menu {
+                            ForEach(state.allMarkdownPaths, id: \.self) { path in
+                                Button(path) {
+                                    state.mountDocumentInActiveChat(path)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(theme.accentText)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
                     }
 
-                    if let review = firstPendingReview, let entry = firstPendingEntry {
-                        Text(review.current.title)
-                            .font(.system(size: 15, weight: .bold, design: .serif))
-                            .foregroundStyle(MelonTheme.titleInk)
-
-                        HStack(alignment: .top, spacing: 8) {
-                            Text("DIFF.")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(MelonTheme.mutedText)
-                                .padding(.top, 2)
-                            Text((entry.currentBlock ?? entry.baselineBlock)?.content ?? "")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(MelonTheme.accentGreenText)
-                                .lineLimit(2)
-                                .lineSpacing(3)
-                        }
-
-                        HStack(spacing: 7) {
-                            Button("接受变更") {
-                                state.acceptBlock(entry.blockID, in: review.relativePath)
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(Capsule().fill(MelonTheme.accentTeal))
-
-                            Button("还原") {
-                                state.revertBlock(entry.blockID, in: review.relativePath)
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(MelonTheme.secondaryText)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(Capsule().fill(MelonTheme.activePill))
-
-                            Spacer()
-
-                            Button {
-                                state.selectDocument(
-                                    relativePath: review.relativePath,
-                                    recordHistory: true,
-                                    focusBlockID: entry.blockID
+                    let mounted = session?.mountedDocs ?? []
+                    if mounted.isEmpty {
+                        Text("点击 + 挂载知识库文档")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.mutedText)
+                    } else {
+                        VStack(alignment: .leading, spacing: 5) {
+                            ForEach(mounted, id: \.self) { path in
+                                HStack(spacing: 6) {
+                                    Image(systemName: "doc.text")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(theme.mutedText)
+                                    Button {
+                                        state.selectDocument(relativePath: path, recordHistory: true)
+                                    } label: {
+                                        Text((path as NSString).lastPathComponent)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(theme.bodyInk)
+                                            .lineLimit(1)
+                                    }
+                                    .buttonStyle(.plain)
+                                    Spacer()
+                                    Button {
+                                        state.unmountDocumentInActiveChat(path)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(theme.mutedText)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(theme.cardBg)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .stroke(theme.hairline, lineWidth: 1)
+                                        )
                                 )
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Text("打开文档审阅")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                    Image(systemName: "arrow.right")
-                                        .font(.system(size: 10))
-                                }
-                                .foregroundStyle(MelonTheme.accentTeal)
                             }
-                            .buttonStyle(.plain)
                         }
-                        .padding(.top, 2)
-                    } else if let doc = state.currentDocument {
-                        Text(doc.title)
-                            .font(.system(size: 15, weight: .bold, design: .serif))
-                            .foregroundStyle(MelonTheme.titleInk)
+                    }
+                }
 
-                        let summaryText = doc.blocks.first(where: { $0.kind == .summary })?.content
-                            ?? doc.blocks.first?.content
-                            ?? "本地 Markdown 目录即唯一事实源，支持 AI Agent 按块读写与人工 Diff 审阅。"
-
-                        HStack(alignment: .top, spacing: 8) {
-                            Text("NOTE.")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(MelonTheme.mutedText)
-                                .padding(.top, 2)
-                            Text(summaryText)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(MelonTheme.accentTeal)
-                                .lineLimit(2)
-                                .lineSpacing(3)
+                // 3. Topics List
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("话题列表")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.titleInk)
+                        Spacer()
+                        Button {
+                            isAddingTopic.toggle()
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(theme.accentText)
                         }
+                        .buttonStyle(.plain)
+                        .help("将当前消息存为话题快照")
+                    }
 
-                        HStack {
-                            Spacer()
+                    if isAddingTopic {
+                        HStack(spacing: 4) {
+                            TextField("话题名称…", text: $newTopicTitleDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11))
+                            Button("保存") {
+                                state.saveCurrentMessagesAsTopic(title: newTopicTitleDraft)
+                                newTopicTitleDraft = ""
+                                isAddingTopic = false
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+
+                    let topics = session?.topics ?? []
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(topics) { topic in
                             Button {
-                                state.openCurrentOrFirstDocument()
+                                state.switchToTopic(topic)
                             } label: {
-                                HStack(spacing: 3) {
-                                    Text("继续阅读")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                    Image(systemName: "arrow.right")
-                                        .font(.system(size: 10))
+                                HStack {
+                                    Text(topic.title)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(theme.bodyInk)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text("\(topic.messages.count)")
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(theme.mutedText)
                                 }
-                                .foregroundStyle(MelonTheme.accentTeal)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(topic.id == topics.first?.id ? theme.activePill : Color.clear)
+                                )
                             }
                             .buttonStyle(.plain)
                         }
@@ -412,266 +709,160 @@ struct MainChatView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(MelonTheme.cardBg)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(MelonTheme.hairline, lineWidth: 1)
-                    )
-                    .shadow(color: Color.black.opacity(0.035), radius: 6, y: 2)
-            )
+            .padding(.top, 18)
+            .padding(.bottom, 16)
         }
+        .frame(width: 224)
+        .background(theme.sidebarBg.opacity(0.55))
     }
 
-    // MARK: - Compact Conversation Thread
+    private func formatTimestamp(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: date)
+    }
+}
 
-    private func conversationSection(thread: AgentThread) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text("CONVERSATION · \(thread.title)")
-                    .font(MelonTheme.eyebrowFont)
-                    .tracking(1.1)
-                    .foregroundStyle(MelonTheme.mutedText)
-                    .lineLimit(1)
-                Spacer()
-                if state.isAgentRunning {
-                    ProgressView().controlSize(.mini)
-                }
-            }
+// MARK: - Rich Markdown Renderer for Chat Assistant Bubbles (with Copyable Code Blocks)
 
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(thread.messages) { msg in
-                    VStack(alignment: msg.role == .user ? .trailing : .leading, spacing: 4) {
-                        Text(msg.text)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(MelonTheme.bodyCharcoal)
-                            .lineSpacing(3.5)
-                            .textSelection(.enabled)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 7)
-                            .frame(maxWidth: msg.role == .user ? 520 : .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(msg.role == .user ? MelonTheme.activePill : MelonTheme.cardBg)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .stroke(MelonTheme.hairline, lineWidth: msg.role == .user ? 0 : 1)
-                                    )
-                            )
+private struct ChatMarkdownContentView: View {
+    let markdown: String
+    @Environment(\.bdmTheme) private var theme
 
-                        if !msg.references.isEmpty {
-                            HStack(spacing: 7) {
-                                ForEach(msg.references.prefix(3)) { ref in
-                                    Button {
-                                        state.selectDocument(
-                                            relativePath: ref.relativePath,
-                                            recordHistory: true,
-                                            focusBlockID: ref.blockID
-                                        )
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: ref.isPendingDiff ? "doc.badge.clock" : "doc.text")
-                                                .font(.system(size: 11))
-                                                .foregroundStyle(MelonTheme.accentTeal)
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(ref.title)
-                                                    .font(.system(size: 11.5, weight: .semibold))
-                                                    .foregroundStyle(MelonTheme.titleInk)
-                                                    .lineLimit(1)
-                                                Text(ref.snippet)
-                                                    .font(.system(size: 10.5))
-                                                    .foregroundStyle(MelonTheme.mutedText)
-                                                    .lineLimit(1)
-                                            }
-                                            Spacer(minLength: 2)
-                                            Image(systemName: "arrow.right")
-                                                .font(.system(size: 9.5))
-                                                .foregroundStyle(MelonTheme.accentTeal)
-                                        }
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 6)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(ref.isPendingDiff ? MelonTheme.diffTintBg : MelonTheme.cardBg)
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                        .stroke(
-                                                            ref.isPendingDiff ? MelonTheme.accentTeal.opacity(0.3) : MelonTheme.hairline,
-                                                            lineWidth: 1
-                                                        )
-                                                )
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+    private enum Segment {
+        case text(String)
+        case code(lang: String, content: String)
+    }
+
+    var body: some View {
+        let segments = parseSegments(markdown)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
+                switch seg {
+                case .text(let block):
+                    let lines = block.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, rawLine in
+                            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+                            if trimmed.isEmpty {
+                                EmptyView()
+                            } else {
+                                Text(renderChatInlineMarkdown(trimmed, theme: theme))
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(theme.bodyInk)
+                                    .lineSpacing(4)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: msg.role == .user ? .trailing : .leading)
-                    .id(msg.id)
+                case .code(_, let code):
+                    ChatCodeBlockCard(code: code)
                 }
             }
         }
     }
 
-    // MARK: - Compact Notebooks Grid (Colored Left Spine + Faint Serif Watermark)
+    private func parseSegments(_ raw: String) -> [Segment] {
+        let lines = raw.replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        var segments: [Segment] = []
+        var textBuf: [String] = []
+        var i = 0
 
-    private var notebooksGridSection: some View {
-        let items = notebookItems()
-        let rows: [[(Int, NotebookCardItem)]] = stride(from: 0, to: items.count, by: 3).map { start in
-            let end = min(start + 3, items.count)
-            return (start..<end).map { ($0, items[$0]) }
+        func flushText() {
+            let joined = textBuf.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty {
+                segments.append(.text(joined))
+            }
+            textBuf.removeAll()
         }
 
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text("Notebooks")
-                    .font(.system(size: 15, weight: .bold, design: .serif))
-                    .foregroundStyle(MelonTheme.titleInk)
-                Spacer()
-                Button {
-                    state.openCurrentOrFirstDocument()
-                } label: {
-                    HStack(spacing: 3) {
-                        Text("知识库")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 10))
-                    }
-                    .foregroundStyle(MelonTheme.accentTeal)
+        while i < lines.count {
+            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                flushText()
+                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                var codeLines: [String] = []
+                i += 1
+                while i < lines.count && !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                    codeLines.append(lines[i])
+                    i += 1
                 }
-                .buttonStyle(.plain)
+                if i < lines.count { i += 1 }
+                segments.append(.code(lang: lang, content: codeLines.joined(separator: "\n")))
+                continue
             }
-
-            VStack(spacing: 9) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: 10) {
-                        ForEach(row, id: \.1.id) { idx, item in
-                            notebookCard(idx: idx, item: item)
-                        }
-                        if row.count < 3 {
-                            ForEach(0..<(3 - row.count), id: \.self) { _ in
-                                Color.clear.frame(maxWidth: .infinity)
-                            }
-                        }
-                    }
-                }
-            }
+            textBuf.append(lines[i])
+            i += 1
         }
+        flushText()
+        return segments
     }
+}
 
-    private func notebookCard(idx: Int, item: NotebookCardItem) -> some View {
-        let spineColor = spineColorForIndex(idx)
-        return Button {
-            state.selectDocument(relativePath: item.targetPath, recordHistory: true)
-        } label: {
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(spineColor)
-                    .frame(width: 3.5)
+private struct ChatCodeBlockCard: View {
+    let code: String
+    @Environment(\.bdmTheme) private var theme
+    @State private var copied = false
 
-                ZStack(alignment: .trailing) {
-                    Text(item.watermark)
-                        .font(.system(size: 28, weight: .bold, design: .serif))
-                        .foregroundStyle(spineColor.opacity(0.16))
-                        .padding(.trailing, 10)
-
-                    VStack(alignment: .leading, spacing: 2.5) {
-                        Text(item.title)
-                            .font(MelonTheme.cardTitleSerifFont)
-                            .foregroundStyle(MelonTheme.titleInk)
-                            .lineLimit(1)
-                        Text(item.subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(MelonTheme.mutedText)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 11)
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(theme.bodyInk)
+                    .lineSpacing(3.5)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                }
+                    .padding(.trailing, 24)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(MelonTheme.cardBg)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(theme.disciplineBg)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(MelonTheme.hairline, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(theme.hairline, lineWidth: 1)
                     )
-                    .shadow(color: Color.black.opacity(0.025), radius: 4, y: 1.5)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
-    }
 
-    private struct NotebookCardItem: Identifiable {
-        let id: String
-        let title: String
-        let subtitle: String
-        let watermark: String
-        let targetPath: String
-    }
-
-    private func notebookItems() -> [NotebookCardItem] {
-        var result: [NotebookCardItem] = []
-        for node in state.nodes {
-            if node.isDirectory {
-                let count = countMarkdownNodes(node.children ?? [])
-                if let firstTarget = firstMarkdownTarget(in: node.children ?? []) {
-                    result.append(NotebookCardItem(
-                        id: node.relativePath,
-                        title: node.name,
-                        subtitle: "\(count) 篇文档 · 多级目录",
-                        watermark: String(node.name.prefix(1)).uppercased(),
-                        targetPath: firstTarget
-                    ))
-                }
-            } else if node.isMarkdown {
-                let clean = node.name.hasSuffix(".md") ? String(node.name.dropLast(3)) : node.name
-                result.append(NotebookCardItem(
-                    id: node.relativePath,
-                    title: clean,
-                    subtitle: node.pendingDiffCount > 0 ? "\(node.pendingDiffCount) 处待审阅" : "Markdown · BDM",
-                    watermark: String(clean.prefix(1)).uppercased(),
-                    targetPath: node.relativePath
-                ))
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(code, forType: .string)
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(copied ? theme.accentText : theme.mutedText)
+                    .padding(6)
             }
+            .buttonStyle(.plain)
+            .help("复制代码")
         }
-        return Array(result.prefix(6))
     }
+}
 
-    private func countMarkdownNodes(_ list: [WorkspaceNode]) -> Int {
-        var total = 0
-        for item in list {
-            if item.isDirectory {
-                total += countMarkdownNodes(item.children ?? [])
-            } else if item.isMarkdown {
-                total += 1
-            }
+private func renderChatInlineMarkdown(_ raw: String, theme: BDMTheme) -> AttributedString {
+    var attributed: AttributedString
+    if let parsed = try? AttributedString(
+        markdown: raw,
+        options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    ) {
+        attributed = parsed
+    } else {
+        attributed = AttributedString(raw)
+    }
+    for run in attributed.runs {
+        if run.inlinePresentationIntent?.contains(.code) == true {
+            attributed[run.range].font = .system(size: 12, design: .monospaced)
+            attributed[run.range].backgroundColor = theme.inlineCodeBg
+            attributed[run.range].foregroundColor = theme.bodyInk
         }
-        return total
     }
-
-    private func firstMarkdownTarget(in list: [WorkspaceNode]) -> String? {
-        for item in list {
-            if !item.isDirectory && item.isMarkdown { return item.relativePath }
-            if let children = item.children, let found = firstMarkdownTarget(in: children) { return found }
-        }
-        return nil
-    }
-
-    private func spineColorForIndex(_ index: Int) -> Color {
-        let palette = [
-            MelonTheme.spineTeal,
-            MelonTheme.spineTerracotta,
-            MelonTheme.spineAmber,
-            MelonTheme.spineSlate
-        ]
-        return palette[index % palette.count]
-    }
+    return attributed
 }

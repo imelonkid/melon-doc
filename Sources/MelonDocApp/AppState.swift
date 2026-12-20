@@ -26,12 +26,14 @@ enum ActiveModal: Identifiable, Equatable {
     case mcpIntegration
     case changeHistory
     case newNote
+    case aiModelSettings
 
     var id: String {
         switch self {
         case .mcpIntegration: return "mcp"
         case .changeHistory: return "history"
         case .newNote: return "newNote"
+        case .aiModelSettings: return "aiModelSettings"
         }
     }
 }
@@ -120,11 +122,14 @@ struct AgentThread: Identifiable, Equatable {
 /// so `@MainActor` never blocks on file system or database operations.
 private actor WorkspaceWorker {
     private var store: WorkspaceStore?
+    private var chatStore: ChatStore?
 
     struct OpenResult: Sendable {
         let rootURL: URL
         let nodes: [WorkspaceNode]
         let pendingReviews: [BlockReviewState]
+        let allMarkdownPaths: [String]
+        let chatSessions: [ChatSession]
         let initialPath: String?
         let initialDocument: BDMDocument?
         let initialReview: BlockReviewState?
@@ -133,6 +138,7 @@ private actor WorkspaceWorker {
     struct TreeAndReviews: Sendable {
         let nodes: [WorkspaceNode]
         let pendingReviews: [BlockReviewState]
+        let allMarkdownPaths: [String]
     }
 
     struct DocumentPayload: Sendable {
@@ -146,8 +152,13 @@ private actor WorkspaceWorker {
         try? newStore.rebuildSearchIndex()
         self.store = newStore
 
+        let newChatStore = try ChatStore(workspaceRootURL: newStore.rootURL)
+        self.chatStore = newChatStore
+
         let nodes = try newStore.scanTree(includeAttachments: includeAttachments, maxDepth: 2)
         let pendingReviews = try newStore.allPendingReviews()
+        let mdPaths = Self.collectMarkdownPaths(in: nodes)
+        let sessions = (try? newChatStore.createDefaultSessionsIfEmpty(sampleDocPaths: mdPaths)) ?? []
 
         let defaultCandidates = ["架构决策记录.md", "BDM 语法规范.md", "AGENTS.md"]
         let initialPath = defaultCandidates.first(where: { Self.pathExists($0, in: nodes) })
@@ -164,10 +175,31 @@ private actor WorkspaceWorker {
             rootURL: newStore.rootURL,
             nodes: nodes,
             pendingReviews: pendingReviews,
+            allMarkdownPaths: mdPaths,
+            chatSessions: sessions,
             initialPath: initialPath,
             initialDocument: initialDoc,
             initialReview: initialReview
         )
+    }
+
+    func saveChatSession(_ session: ChatSession) {
+        try? chatStore?.saveSession(session)
+    }
+
+    func deleteChatSession(id: UUID) {
+        try? chatStore?.deleteSession(id: id)
+    }
+
+    func readMountedDocsContent(paths: [String]) -> [(path: String, content: String)] {
+        guard let store else { return [] }
+        var result: [(String, String)] = []
+        for path in paths {
+            if let doc = try? store.readDocument(relativePath: path) {
+                result.append((path, doc.rawText))
+            }
+        }
+        return result
     }
 
     func makeWatcher(latency: CFTimeInterval) -> DirectoryWatcher? {
@@ -180,10 +212,10 @@ private actor WorkspaceWorker {
     }
 
     func scanTreeAndReviews(includeAttachments: Bool) throws -> TreeAndReviews {
-        guard let store else { return TreeAndReviews(nodes: [], pendingReviews: []) }
+        guard let store else { return TreeAndReviews(nodes: [], pendingReviews: [], allMarkdownPaths: []) }
         let nodes = try store.scanTree(includeAttachments: includeAttachments, maxDepth: 2)
         let reviews = try store.allPendingReviews()
-        return TreeAndReviews(nodes: nodes, pendingReviews: reviews)
+        return TreeAndReviews(nodes: nodes, pendingReviews: reviews, allMarkdownPaths: Self.collectMarkdownPaths(in: nodes))
     }
 
     func readDocumentAndReview(relativePath: String) throws -> DocumentPayload {
@@ -199,7 +231,7 @@ private actor WorkspaceWorker {
         includeAttachments: Bool
     ) throws -> (TreeAndReviews, DocumentPayload?) {
         guard let store else {
-            return (TreeAndReviews(nodes: [], pendingReviews: []), nil)
+            return (TreeAndReviews(nodes: [], pendingReviews: [], allMarkdownPaths: []), nil)
         }
         for relPath in relativePaths where relPath.lowercased().hasSuffix(".md") {
             try? store.refreshSearchIndex(for: relPath)
@@ -316,6 +348,18 @@ private actor WorkspaceWorker {
         return false
     }
 
+    private static func collectMarkdownPaths(in nodes: [WorkspaceNode]) -> [String] {
+        var result: [String] = []
+        for node in nodes {
+            if !node.isDirectory && node.isMarkdown {
+                result.append(node.relativePath)
+            } else if let children = node.children {
+                result.append(contentsOf: collectMarkdownPaths(in: children))
+            }
+        }
+        return result
+    }
+
     private static func firstMarkdownPath(in nodes: [WorkspaceNode]) -> String? {
         for node in nodes {
             if !node.isDirectory && node.isMarkdown {
@@ -368,7 +412,13 @@ final class AppState: ObservableObject {
     @Published var searchResults: [SearchMatch] = []
     @Published var isSearchFocused: Bool = false
 
-    // MARK: - Agent Chat
+    // MARK: - Persistent AI Chat Sessions (Backed by ChatStore)
+    @Published var allMarkdownPaths: [String] = []
+    @Published var chatSessions: [ChatSession] = []
+    @Published var selectedSessionID: UUID?
+    @Published var chatSearchQuery: String = ""
+    @Published var isChatContextRailVisible: Bool = true
+    @Published var aiSettings: AIModelSettings = .default
     @Published var agentThreads: [AgentThread] = []
     @Published var selectedThreadID: UUID?
     @Published var agentInputText: String = ""
@@ -381,6 +431,7 @@ final class AppState: ObservableObject {
 
     private let worker = WorkspaceWorker()
     private var watcher: DirectoryWatcher?
+    private var streamingTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var watcherDebounceTask: Task<Void, Never>?
@@ -392,6 +443,7 @@ final class AppState: ObservableObject {
     private let recentWorkspacesKey = "cn.melonkid.melondoc.recentWorkspaces"
     private let customAgentCommandKey = "cn.melonkid.melondoc.customAgentCommand"
     private let themeIDKey = "cn.melonkid.melondoc.themeID"
+    private let aiSettingsKey = "cn.melonkid.melondoc.aiSettings"
     private var initialDocOverride: String?
 
     init() {
@@ -655,6 +707,9 @@ final class AppState: ObservableObject {
                 self.workspaceName = self.friendlyWorkspaceName(for: result.rootURL)
                 self.nodes = result.nodes
                 self.allPendingReviews = result.pendingReviews
+                self.allMarkdownPaths = result.allMarkdownPaths
+                self.chatSessions = result.chatSessions
+                self.selectedSessionID = result.chatSessions.first?.id
                 self.editingBlockID = nil
                 self.selectedAttachmentURL = nil
                 self.navigationHistory = []
@@ -1067,6 +1122,417 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled else { return }
             self.searchResults = matches
         }
+    }
+
+    // MARK: - Persistent ChatSession Management (ChatStore + OpenAI SSE + Local BDM Fallback)
+
+    var activeChatSession: ChatSession? {
+        guard let id = selectedSessionID else { return chatSessions.first }
+        return chatSessions.first(where: { $0.id == id }) ?? chatSessions.first
+    }
+
+    var filteredChatSessions: [ChatSession] {
+        let q = chatSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return chatSessions }
+        return chatSessions.filter { session in
+            session.title.localizedCaseInsensitiveContains(q)
+                || session.lastMessagePreview.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    func saveAISettings(_ updated: AIModelSettings) {
+        aiSettings = updated
+        customAgentCommand = updated.customCLICommand
+        UserDefaults.standard.set(updated.customCLICommand, forKey: customAgentCommandKey)
+        if let data = try? JSONEncoder().encode(updated) {
+            UserDefaults.standard.set(data, forKey: aiSettingsKey)
+        }
+        showToast("已保存 AI 模型配置")
+    }
+
+    func createNewChatSession() {
+        let defaultDocs = allMarkdownPaths.prefix(1).map { $0 }
+        let session = ChatSession(
+            title: "新知识库对话",
+            rolePrompt: "本地知识库维护专家，优先检索 FTS5 并通过 BDM v2.0 块级原子写入提交待审阅变更。",
+            mountedDocs: Array(defaultDocs),
+            messages: [],
+            topics: [ChatTopic(title: "默认话题", messages: [])]
+        )
+        chatSessions.insert(session, at: 0)
+        selectedSessionID = session.id
+        mainPane = .chat
+        persistSession(session)
+    }
+
+    func selectChatSession(_ session: ChatSession) {
+        selectedSessionID = session.id
+        mainPane = .chat
+    }
+
+    func renameChatSession(id: UUID, newTitle: String) {
+        let cleaned = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let idx = chatSessions.firstIndex(where: { $0.id == id }) else { return }
+        chatSessions[idx].title = cleaned
+        chatSessions[idx].updatedAt = Date()
+        persistSession(chatSessions[idx])
+    }
+
+    func deleteChatSession(id: UUID) {
+        chatSessions.removeAll { $0.id == id }
+        if selectedSessionID == id {
+            selectedSessionID = chatSessions.first?.id
+        }
+        Task { await worker.deleteChatSession(id: id) }
+    }
+
+    func clearCurrentChatMessages() {
+        guard let idx = activeSessionIndex else { return }
+        chatSessions[idx].messages = []
+        chatSessions[idx].updatedAt = Date()
+        persistSession(chatSessions[idx])
+    }
+
+    func updateActiveRolePrompt(_ prompt: String) {
+        guard let idx = activeSessionIndex else { return }
+        chatSessions[idx].rolePrompt = prompt
+        chatSessions[idx].updatedAt = Date()
+        persistSession(chatSessions[idx])
+    }
+
+    func mountDocumentInActiveChat(_ relativePath: String) {
+        guard let idx = activeSessionIndex else { return }
+        if !chatSessions[idx].mountedDocs.contains(relativePath) {
+            chatSessions[idx].mountedDocs.append(relativePath)
+            chatSessions[idx].updatedAt = Date()
+            persistSession(chatSessions[idx])
+        }
+    }
+
+    func unmountDocumentInActiveChat(_ relativePath: String) {
+        guard let idx = activeSessionIndex else { return }
+        chatSessions[idx].mountedDocs.removeAll { $0 == relativePath }
+        chatSessions[idx].updatedAt = Date()
+        persistSession(chatSessions[idx])
+    }
+
+    func saveCurrentMessagesAsTopic(title: String) {
+        guard let idx = activeSessionIndex else { return }
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let topicTitle = cleaned.isEmpty ? "话题 \(chatSessions[idx].topics.count + 1)" : cleaned
+        let topic = ChatTopic(title: topicTitle, messages: chatSessions[idx].messages)
+        chatSessions[idx].topics.append(topic)
+        chatSessions[idx].updatedAt = Date()
+        persistSession(chatSessions[idx])
+        showToast("已保存话题「\(topicTitle)」")
+    }
+
+    func switchToTopic(_ topic: ChatTopic) {
+        guard let idx = activeSessionIndex else { return }
+        chatSessions[idx].messages = topic.messages
+        chatSessions[idx].updatedAt = Date()
+        persistSession(chatSessions[idx])
+    }
+
+    func stopStreamingChat() {
+        streamingTask?.cancel()
+        streamingTask = nil
+        isAgentRunning = false
+    }
+
+    func sendPersistentChatMessage() {
+        let prompt = agentInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        agentInputText = ""
+
+        if activeChatSession == nil {
+            createNewChatSession()
+        }
+        guard let idx = activeSessionIndex else { return }
+
+        if chatSessions[idx].title == "新知识库对话" {
+            chatSessions[idx].title = String(prompt.prefix(20))
+        }
+        let userMsg = ChatMessage(role: .user, content: prompt)
+        chatSessions[idx].messages.append(userMsg)
+        chatSessions[idx].updatedAt = Date()
+        let sessionSnapshot = chatSessions[idx]
+        bumpSessionToTop(sessionSnapshot.id)
+        persistSession(sessionSnapshot)
+
+        // 1. OpenAI-compatible SSE Streaming API if configured
+        if aiSettings.isAPIConfigured {
+            runOpenAIStreamingReply(sessionID: sessionSnapshot.id, prompt: prompt)
+            return
+        }
+
+        // 2. Custom Local CLI Agent if configured
+        if aiSettings.isCLIConfigured {
+            runCustomCLIForChatSession(sessionID: sessionSnapshot.id, command: aiSettings.customCLICommand, prompt: prompt)
+            return
+        }
+
+        // 3. Built-in Local FTS5 Search + Real BDM v2.0 Block Maintenance
+        runLocalKnowledgeBaseChatReply(sessionID: sessionSnapshot.id, prompt: prompt)
+    }
+
+    private var activeSessionIndex: Int? {
+        guard let id = selectedSessionID ?? chatSessions.first?.id else { return nil }
+        return chatSessions.firstIndex(where: { $0.id == id })
+    }
+
+    private func bumpSessionToTop(_ id: UUID) {
+        guard let idx = chatSessions.firstIndex(where: { $0.id == id }), idx > 0 else { return }
+        let item = chatSessions.remove(at: idx)
+        chatSessions.insert(item, at: 0)
+    }
+
+    private func persistSession(_ session: ChatSession) {
+        Task { await worker.saveChatSession(session) }
+    }
+
+    private func runOpenAIStreamingReply(sessionID: UUID, prompt: String) {
+        let settings = aiSettings
+        guard let idx = chatSessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        let rolePrompt = chatSessions[idx].rolePrompt
+        let mountedPaths = chatSessions[idx].mountedDocs
+        let historyPairs = chatSessions[idx].messages.map { ($0.role.rawValue, $0.content) }
+
+        let assistantMsg = ChatMessage(role: .assistant, content: "")
+        let assistantMsgID = assistantMsg.id
+        chatSessions[idx].messages.append(assistantMsg)
+        isAgentRunning = true
+
+        streamingTask?.cancel()
+        streamingTask = Task {
+            let mountedContents = await worker.readMountedDocsContent(paths: mountedPaths)
+            var fullSystem = rolePrompt
+            if !mountedContents.isEmpty {
+                fullSystem += "\n\n以下是当前挂载的本地知识库 BDM 文档内容：\n"
+                for (path, content) in mountedContents {
+                    let clipped = String(content.prefix(6000))
+                    fullSystem += "\n--- FILE: \(path) ---\n\(clipped)\n"
+                }
+            }
+
+            do {
+                try await AIChatService.streamCompletion(
+                    settings: settings,
+                    systemPrompt: fullSystem,
+                    history: historyPairs
+                ) { token in
+                    await self.appendStreamingToken(token, sessionID: sessionID, messageID: assistantMsgID)
+                }
+            } catch is CancellationError {
+                // User stopped streaming cleanly
+            } catch {
+                if let sIdx = self.chatSessions.firstIndex(where: { $0.id == sessionID }),
+                   let mIdx = self.chatSessions[sIdx].messages.firstIndex(where: { $0.id == assistantMsgID })
+                {
+                    let old = self.chatSessions[sIdx].messages[mIdx]
+                    let errLine = "请求失败：\(error.localizedDescription)"
+                    let nextContent = old.content.isEmpty ? errLine : "\(old.content)\n\n\(errLine)"
+                    self.chatSessions[sIdx].messages[mIdx] = ChatMessage(
+                        id: old.id,
+                        role: old.role,
+                        content: nextContent,
+                        timestamp: old.timestamp,
+                        diffRefs: old.diffRefs
+                    )
+                }
+            }
+
+            self.isAgentRunning = false
+            self.streamingTask = nil
+            if let sIdx = self.chatSessions.firstIndex(where: { $0.id == sessionID }) {
+                self.chatSessions[sIdx].updatedAt = Date()
+                self.persistSession(self.chatSessions[sIdx])
+            }
+        }
+    }
+
+    private func appendStreamingToken(_ token: String, sessionID: UUID, messageID: UUID) {
+        guard let sIdx = chatSessions.firstIndex(where: { $0.id == sessionID }),
+              let mIdx = chatSessions[sIdx].messages.firstIndex(where: { $0.id == messageID })
+        else { return }
+        let old = chatSessions[sIdx].messages[mIdx]
+        chatSessions[sIdx].messages[mIdx] = ChatMessage(
+            id: old.id,
+            role: old.role,
+            content: old.content + token,
+            timestamp: old.timestamp,
+            diffRefs: old.diffRefs
+        )
+    }
+
+    private func runCustomCLIForChatSession(sessionID: UUID, command: String, prompt: String) {
+        guard let workspacePath = workspaceURL?.path else { return }
+        let currentRelPath = activeChatSession?.mountedDocs.first ?? selectedRelativePath ?? ""
+        isAgentRunning = true
+
+        streamingTask?.cancel()
+        streamingTask = Task.detached { [weak self] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            process.arguments = ["-lc", command]
+            var env = ProcessInfo.processInfo.environment
+            env["MELON_DOC_WORKSPACE"] = workspacePath
+            env["MELON_DOC_FILE"] = currentRelPath
+            env["MELON_DOC_PROMPT"] = prompt
+            process.environment = env
+
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+
+            let outputText: String
+            do {
+                try process.run()
+                process.waitUntilExit()
+                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                let stdout = String(data: outData, encoding: .utf8) ?? ""
+                let stderr = String(data: errData, encoding: .utf8) ?? ""
+                let combined = [stdout, stderr]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                outputText = combined.isEmpty ? "本地 CLI 命令已完成（exit \(process.terminationStatus)）。" : combined
+            } catch {
+                outputText = "无法启动本地 CLI 命令：\(error.localizedDescription)"
+            }
+
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isAgentRunning = false
+                if let sIdx = self.chatSessions.firstIndex(where: { $0.id == sessionID }) {
+                    self.chatSessions[sIdx].messages.append(ChatMessage(role: .assistant, content: outputText))
+                    self.chatSessions[sIdx].updatedAt = Date()
+                    self.persistSession(self.chatSessions[sIdx])
+                }
+            }
+        }
+    }
+
+    private func runLocalKnowledgeBaseChatReply(sessionID: UUID, prompt: String) {
+        isAgentRunning = true
+        let mountedDocs = activeChatSession?.mountedDocs ?? []
+        let includeAttachments = showAttachmentsInTree
+
+        Task {
+            // Check if user asked to update a block (e.g., "更新", "修改", "ADR", "decision")
+            let wantsUpdate = prompt.contains("更新") || prompt.contains("修改") || prompt.localizedCaseInsensitiveContains("update")
+            if wantsUpdate {
+                let targetPath = mountedDocs.first ?? selectedRelativePath ?? allMarkdownPaths.first ?? "架构决策记录.md"
+                markSelfWriteSuppression()
+                do {
+                    let docPayload = try await worker.readDocumentAndReview(relativePath: targetPath)
+                    let targetBlock = docPayload.document.blocks.first(where: { $0.kind == .decision })
+                        ?? docPayload.document.blocks.first(where: { $0.kind == .summary })
+                        ?? docPayload.document.blocks.first
+
+                    if let targetBlock {
+                        let newBody: String
+                        if targetBlock.kind == .decision {
+                            newBody = """
+                            结论: 采用三栏布局、单页多主题渲染与无闭标签 BDM v2.0 `@block` 极简语法。
+                            理由: 兼顾高频 AI 对话检索、零干扰书刊阅读与精准块级原子维护（响应指令：\(prompt)）。
+                            """
+                        } else {
+                            newBody = "\(targetBlock.content)\n\n（Agent 按指令更新：\(prompt)）"
+                        }
+
+                        let (updatedPayload, updatedBlock, tree) = try await worker.updateBlock(
+                            relativePath: targetPath,
+                            blockID: targetBlock.id,
+                            content: newBody,
+                            updateBaseline: false,
+                            includeAttachments: includeAttachments
+                        )
+                        self.nodes = tree.nodes
+                        self.allPendingReviews = tree.pendingReviews
+                        self.allMarkdownPaths = tree.allMarkdownPaths
+                        if self.selectedRelativePath == targetPath {
+                            self.currentDocument = updatedPayload.document
+                            self.currentReviewState = updatedPayload.reviewState
+                            self.sourceDraftText = updatedPayload.document.rawText
+                        }
+
+                        let diffRef = ChatBlockDiffRef(
+                            relativePath: targetPath,
+                            blockID: updatedBlock.id,
+                            summary: "已原子更新 \(updatedBlock.id)，保留基线快照等待审阅"
+                        )
+                        let replyText = """
+                        已完成检查，并按 BDM v2.0 规范原子更新了 `\(targetPath)`：
+
+                        1. 定位到 **\(targetPath)** 的 `@\(updatedBlock.id)` 块。
+                        2. 保留基线快照并写入最新内容：
+
+                        ```bdm
+                        \(updatedBlock.openingTag)
+                        \(updatedBlock.content)
+                        ```
+                        """
+                        self.appendAssistantReply(sessionID: sessionID, content: replyText, diffRefs: [diffRef])
+                        self.isAgentRunning = false
+                        return
+                    }
+                } catch {
+                    // Fall through to FTS5 search
+                }
+            }
+
+            // Otherwise run real SQLite FTS5 search across the local workspace
+            let matches = await worker.search(query: prompt, limit: 5)
+            let reply: String
+            let diffRefs: [ChatBlockDiffRef]
+
+            if !matches.isEmpty {
+                let bulletLines = matches.enumerated().map { idx, m in
+                    "\(idx + 1). **\(m.title)** (`\(m.relativePath)` · `\(m.blockID)`): \(m.snippet)"
+                }.joined(separator: "\n")
+                reply = """
+                在本地知识库中检索到 **\(matches.count)** 条与「\(prompt)」相关的片段：
+
+                \(bulletLines)
+
+                如需让 AI 自动修改其中某个语义块，可以直接说「帮我更新 ADR-002 结论」，或在右上角 ⚙️ 配置 OpenAI 兼容 API 进行流式对话。
+                """
+                diffRefs = []
+            } else {
+                let pending = self.allPendingReviews
+                if !pending.isEmpty {
+                    let refs = pending.flatMap { review in
+                        review.pendingEntries.prefix(2).map { entry in
+                            ChatBlockDiffRef(
+                                relativePath: review.relativePath,
+                                blockID: entry.blockID,
+                                summary: "待审阅变更"
+                            )
+                        }
+                    }
+                    reply = "未检索到与「\(prompt)」直接匹配的片段。当前空间共有 **\(self.totalPendingCount)** 处待审阅变更，你可以在下方直接处理，或点击右上角 ⚙️ 接入大模型 API："
+                    diffRefs = refs
+                } else {
+                    reply = "未在本地 FTS5 索引中找到与「\(prompt)」直接匹配的片段。\n\n你可以：\n1. 输入文档关键词（如 `FTS5`、`BDM`、`ADR`、`布鲁姆`）检索知识库。\n2. 说「帮我更新架构决策记录」测试 BDM v2.0 块级原子写入与粉红审批流。\n3. 点击右上角 ⚙️ 配置 OpenAI 兼容 API（Base URL + API Key + Model）开启实时流式问答。"
+                    diffRefs = []
+                }
+            }
+
+            self.appendAssistantReply(sessionID: sessionID, content: reply, diffRefs: diffRefs)
+            self.isAgentRunning = false
+        }
+    }
+
+    private func appendAssistantReply(sessionID: UUID, content: String, diffRefs: [ChatBlockDiffRef]) {
+        guard let idx = chatSessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        chatSessions[idx].messages.append(
+            ChatMessage(role: .assistant, content: content, diffRefs: diffRefs)
+        )
+        chatSessions[idx].updatedAt = Date()
+        persistSession(chatSessions[idx])
     }
 
     // MARK: - AI Chat & Quick Workspace Actions
@@ -1564,6 +2030,13 @@ final class AppState: ObservableObject {
             MelonTheme.active = savedTheme.theme
         }
         customAgentCommand = UserDefaults.standard.string(forKey: customAgentCommandKey) ?? ""
+        if let data = UserDefaults.standard.data(forKey: aiSettingsKey),
+           let saved = try? JSONDecoder().decode(AIModelSettings.self, from: data)
+        {
+            aiSettings = saved
+        } else {
+            aiSettings.customCLICommand = customAgentCommand
+        }
         if let paths = UserDefaults.standard.stringArray(forKey: recentWorkspacesKey) {
             let fm = FileManager.default
             recentWorkspaceURLs = paths
