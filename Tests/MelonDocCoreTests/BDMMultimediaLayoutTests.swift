@@ -258,4 +258,97 @@ final class BDMMultimediaLayoutTests: XCTestCase {
         XCTAssertEqual(reverted.pendingCount, 0)
         XCTAssertEqual(try store.readDocument(relativePath: "demo.md").block(withID: "layout#0")?.layout?.title, "旧标题")
     }
+
+    func testMagazineFieldsDropcapDisciplineLabelAndProseColons() throws {
+        let source = """
+        <meta>
+        title: 如何用 AI 将任何技能的学习效率提升 10 倍
+        status: active
+        tags: ai, learning, magazine
+        </>
+
+        <layout>
+        type: hero
+        title: 如何用
+        accent: AI
+        title_after: 10 倍速学会任何技能
+        subtitle: 一份基于真实教育研究的实战手册。
+        </>
+
+        <layout>
+        type: columns
+        columns: 2
+        ---
+        dropcap: true
+        body: 大多数人用 AI 学习的方式，和过去用搜索引擎没什么两样。
+
+        同一个工具其实能做到强大得多的事：充当一位耐心的私人导师。
+        ---
+        badge: SECTION 01
+        title: 导师难题
+        body: 布鲁姆称之为「2 西格玛难题」：一对一辅导极其有效。
+        </>
+
+        <discipline>
+        label: 法则 · RULE
+        别把 AI 当搜索框用。把它当成你从未拥有过的私人导师。
+        </>
+
+        <discipline>
+        纯文本纪律块不含 label 行，应保持向后兼容。
+        </>
+        """ + "\n"
+
+        let doc = BDMParser.parse(source, relativePath: "magazine.md")
+        XCTAssertEqual(doc.blocks.count, 5)
+
+        // Hero accent & titleAfter
+        let hero = doc.blocks[1].layout
+        XCTAssertEqual(hero?.type, .hero)
+        XCTAssertEqual(hero?.title, "如何用")
+        XCTAssertEqual(hero?.accent, "AI")
+        XCTAssertEqual(hero?.titleAfter, "10 倍速学会任何技能")
+        XCTAssertEqual(hero?.subtitle, "一份基于真实教育研究的实战手册。")
+
+        // Columns dropcap & multi-paragraph body containing Chinese colons
+        let cols = doc.blocks[2].layout
+        XCTAssertEqual(cols?.sections.count, 2)
+        XCTAssertEqual(cols?.sections[0].dropcap, true)
+        XCTAssertTrue(cols?.sections[0].body.contains("同一个工具其实能做到强大得多的事：充当一位耐心的私人导师。") ?? false)
+        XCTAssertTrue(cols?.sections[0].keyValues.isEmpty ?? false)
+        XCTAssertEqual(cols?.sections[1].dropcap, false)
+        XCTAssertEqual(cols?.sections[1].badge, "SECTION 01")
+        XCTAssertTrue(cols?.sections[1].body.contains("「2 西格玛难题」：一对一辅导极其有效。") ?? false)
+
+        // Labeled vs plain discipline
+        let labeledDiscipline = doc.blocks[3]
+        XCTAssertEqual(labeledDiscipline.disciplineLabel, "法则 · RULE")
+        XCTAssertEqual(labeledDiscipline.disciplineBody, "别把 AI 当搜索框用。把它当成你从未拥有过的私人导师。")
+
+        let plainDiscipline = doc.blocks[4]
+        XCTAssertNil(plainDiscipline.disciplineLabel)
+        XCTAssertEqual(plainDiscipline.disciplineBody, "纯文本纪律块不含 label 行，应保持向后兼容。")
+
+        // Lossless round-trip
+        let serialized = BDMSerializer.serialize(doc)
+        XCTAssertEqual(serialized, source)
+        XCTAssertEqual(BDMParser.parse(serialized, relativePath: "magazine.md"), doc)
+
+        // Verify the real sample document parses cleanly if present in repo
+        let sampleURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("examples/sample-space/如何用AI十倍速学会任何技能.md")
+        if FileManager.default.fileExists(atPath: sampleURL.path) {
+            let sampleText = try String(contentsOf: sampleURL, encoding: .utf8)
+            let sampleDoc = BDMParser.parse(sampleText, relativePath: "如何用AI十倍速学会任何技能.md")
+            XCTAssertEqual(sampleDoc.blocks.count, 5)
+            XCTAssertEqual(sampleDoc.block(withID: "layout#0")?.layout?.accent, "AI")
+            XCTAssertEqual(sampleDoc.block(withID: "layout#0")?.layout?.titleAfter, "10 倍速学会任何技能")
+            XCTAssertEqual(sampleDoc.block(withID: "layout#1")?.layout?.sections.first?.dropcap, true)
+            XCTAssertEqual(sampleDoc.block(withID: "discipline#0")?.disciplineLabel, "法则 · RULE")
+            XCTAssertEqual(sampleDoc.block(withID: "layout#2")?.layout?.sections.count, 2)
+        }
+    }
 }

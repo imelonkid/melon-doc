@@ -144,10 +144,12 @@ item: assets/theme-preview.png | 渲染器多主题色板对比
   - `ratio`（可选）：`1:1` \| `2:1` \| `1:2`（用于 `split` 左右栏宽比）
   - `eyebrow`（可选）：顶部微标签（如 `ARCHITECTURE · BDM V1.1`）
   - `title`（可选）：布局主标题
+  - `accent` / `title_after`（可选）：刊物/报头式主标题中的强调词与后半段标题（例如 `title: 如何用` + `accent: AI` + `title_after: 10 倍速学会任何技能`）
   - `subtitle`（可选）：布局副标题 / 导语
   - `pills`（可选）：逗号分隔的关键词胶囊（如 `Local-First, Zero-Dependency, Multi-Theme`）
 - **分区内容区**（可选，按顶格单行 `---` 切分为多个 `section`）：
-  - 每个分区内支持扁平键值行：`title:`、`badge:`、`subtitle:`、`media:`（或 `src:`）、`caption:`、`body:`，以及任意自由正文行（自动并入 `body`）。
+  - 每个分区内支持扁平键值行：`title:`、`badge:`、`subtitle:`、`dropcap: true`（可选，指示刊物主题对该段启用首字下沉）、`media:`（或 `src:`）、`caption:`、`body:`，以及任意自由正文行（自动并入 `body`）。
+- **纪律块可选标签**：`<discipline>` 块首行可写 `label: 法则 · RULE`（可选），用于向渲染器提供结构化提示标签；省略时保持纯文本兼容。
 
 示例（Hero + Split + Timeline）：
 

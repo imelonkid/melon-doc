@@ -331,6 +331,8 @@ public enum BDMParser {
         let ratio = nonEmpty(headerMap["ratio"])
         let eyebrow = nonEmpty(headerMap["eyebrow"])
         let title = nonEmpty(headerMap["title"])
+        let accent = nonEmpty(headerMap["accent"])
+        let titleAfter = nonEmpty(headerMap["title_after"] ?? headerMap["titleafter"])
         let subtitle = nonEmpty(headerMap["subtitle"])
         let pills: [String] = {
             guard let rawPills = nonEmpty(headerMap["pills"]) else { return [] }
@@ -353,6 +355,8 @@ public enum BDMParser {
                 var secSubtitle: String?
                 var mediaSrc: String?
                 var mediaCaption: String?
+                var dropcap = false
+                var inBody = false
                 var bodyLines: [String] = []
                 var extraKVs: [BDMKeyValue] = []
 
@@ -362,6 +366,11 @@ public enum BDMParser {
                         if !bodyLines.isEmpty {
                             bodyLines.append("")
                         }
+                        continue
+                    }
+
+                    if inBody {
+                        bodyLines.append(rawLine)
                         continue
                     }
 
@@ -377,14 +386,26 @@ public enum BDMParser {
                             mediaSrc = nonEmpty(kv.value)
                         case "caption":
                             mediaCaption = nonEmpty(kv.value)
+                        case "dropcap":
+                            let flag = kv.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                            dropcap = (flag == "true" || flag == "yes" || flag == "1")
                         case "body":
+                            inBody = true
                             if !kv.value.isEmpty {
                                 bodyLines.append(kv.value)
                             }
                         default:
-                            extraKVs.append(kv)
+                            // Avoid misclassifying prose paragraphs containing colons as metadata keys
+                            let prosePunct = CharacterSet(charactersIn: "，。；！？,.")
+                            if kv.key.count <= 24 && kv.key.rangeOfCharacter(from: prosePunct) == nil {
+                                extraKVs.append(kv)
+                            } else {
+                                inBody = true
+                                bodyLines.append(rawLine)
+                            }
                         }
                     } else {
+                        inBody = true
                         bodyLines.append(rawLine)
                     }
                 }
@@ -401,6 +422,7 @@ public enum BDMParser {
                     subtitle: secSubtitle,
                     mediaSrc: mediaSrc,
                     mediaCaption: mediaCaption,
+                    dropcap: dropcap,
                     body: bodyLines.joined(separator: "\n"),
                     keyValues: extraKVs
                 ))
@@ -413,6 +435,8 @@ public enum BDMParser {
             ratio: ratio,
             eyebrow: eyebrow,
             title: title,
+            accent: accent,
+            titleAfter: titleAfter,
             subtitle: subtitle,
             pills: pills,
             sections: sections

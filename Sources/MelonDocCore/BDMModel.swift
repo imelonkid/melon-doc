@@ -213,6 +213,7 @@ public struct BDMLayoutSection: Codable, Sendable, Equatable, Hashable, Identifi
     public let subtitle: String?
     public let mediaSrc: String?
     public let mediaCaption: String?
+    public let dropcap: Bool
     public let body: String
     public let keyValues: [BDMKeyValue]
 
@@ -223,6 +224,7 @@ public struct BDMLayoutSection: Codable, Sendable, Equatable, Hashable, Identifi
         subtitle: String? = nil,
         mediaSrc: String? = nil,
         mediaCaption: String? = nil,
+        dropcap: Bool = false,
         body: String = "",
         keyValues: [BDMKeyValue] = []
     ) {
@@ -232,6 +234,7 @@ public struct BDMLayoutSection: Codable, Sendable, Equatable, Hashable, Identifi
         self.subtitle = subtitle
         self.mediaSrc = mediaSrc
         self.mediaCaption = mediaCaption
+        self.dropcap = dropcap
         self.body = body
         self.keyValues = keyValues
     }
@@ -249,6 +252,8 @@ public struct BDMLayoutSpec: Codable, Sendable, Equatable, Hashable {
     public let ratio: String?
     public let eyebrow: String?
     public let title: String?
+    public let accent: String?
+    public let titleAfter: String?
     public let subtitle: String?
     public let pills: [String]
     public let sections: [BDMLayoutSection]
@@ -259,6 +264,8 @@ public struct BDMLayoutSpec: Codable, Sendable, Equatable, Hashable {
         ratio: String? = nil,
         eyebrow: String? = nil,
         title: String? = nil,
+        accent: String? = nil,
+        titleAfter: String? = nil,
         subtitle: String? = nil,
         pills: [String] = [],
         sections: [BDMLayoutSection] = []
@@ -268,6 +275,8 @@ public struct BDMLayoutSpec: Codable, Sendable, Equatable, Hashable {
         self.ratio = ratio
         self.eyebrow = eyebrow
         self.title = title
+        self.accent = accent
+        self.titleAfter = titleAfter
         self.subtitle = subtitle
         self.pills = pills
         self.sections = sections
@@ -333,6 +342,38 @@ public struct BDMBlock: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var isBDM: Bool { kind != .markdown }
     public var openingTag: String { isBDM ? "<\(tag)>" : "" }
     public var closingTag: String { isBDM ? "</>" : "" }
+
+    /// Optional semantic label parsed from a leading `label: ...` line inside `<discipline>`.
+    public var disciplineLabel: String? {
+        guard kind == .discipline else { return nil }
+        return parsedDisciplineParts().label
+    }
+
+    /// Body text of a `<discipline>` block with any leading `label:` directive stripped.
+    public var disciplineBody: String {
+        guard kind == .discipline else { return content }
+        return parsedDisciplineParts().body
+    }
+
+    private func parsedDisciplineParts() -> (label: String?, body: String) {
+        let lines = content.components(separatedBy: "\n")
+        guard let firstNonEmptyIdx = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
+            return (nil, content)
+        }
+        let firstLine = lines[firstNonEmptyIdx].trimmingCharacters(in: .whitespaces)
+        guard let colonIdx = firstLine.firstIndex(where: { $0 == ":" || $0 == "：" }) else {
+            return (nil, content)
+        }
+        let key = firstLine[..<colonIdx].trimmingCharacters(in: .whitespaces).lowercased()
+        guard key == "label" else {
+            return (nil, content)
+        }
+        let value = firstLine[firstLine.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
+        let remaining = lines.dropFirst(firstNonEmptyIdx + 1)
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (value.isEmpty ? nil : value, remaining)
+    }
 }
 
 /// Errors thrown by BDM document operations and WorkspaceStore.

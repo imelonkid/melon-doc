@@ -7,6 +7,7 @@ enum BDMThemeID: String, CaseIterable, Identifiable, Codable {
     case editorialLightGreen = "editorial_light_green"
     case classicPaper = "classic_paper"
     case midnightInk = "midnight_ink"
+    case editorialMagazine = "editorial_magazine"
 
     var id: String { rawValue }
 
@@ -15,6 +16,7 @@ enum BDMThemeID: String, CaseIterable, Identifiable, Codable {
         case .editorialLightGreen: return "暖纸浅绿"
         case .classicPaper: return "经典暖白"
         case .midnightInk: return "深邃夜墨"
+        case .editorialMagazine: return "杂志刊物"
         }
     }
 
@@ -23,6 +25,7 @@ enum BDMThemeID: String, CaseIterable, Identifiable, Codable {
         case .editorialLightGreen: return "浅绿"
         case .classicPaper: return "暖白"
         case .midnightInk: return "夜墨"
+        case .editorialMagazine: return "刊物"
         }
     }
 
@@ -31,6 +34,7 @@ enum BDMThemeID: String, CaseIterable, Identifiable, Codable {
         case .editorialLightGreen: return Color(hex: 0x47A882)
         case .classicPaper: return Color(hex: 0x9A5B13)
         case .midnightInk: return Color(hex: 0x263238)
+        case .editorialMagazine: return Color(hex: 0x2C4470)
         }
     }
 
@@ -39,6 +43,7 @@ enum BDMThemeID: String, CaseIterable, Identifiable, Codable {
         case .editorialLightGreen: return .editorialLightGreen
         case .classicPaper: return .classicPaper
         case .midnightInk: return .midnightInk
+        case .editorialMagazine: return .editorialMagazine
         }
     }
 }
@@ -243,6 +248,54 @@ struct BDMTheme: Equatable {
         nsTitleInk: NSColor(hex: 0xF3F6F8),
         nsMutedText: NSColor(hex: 0x8D969E),
         nsCodeBg: NSColor(hex: 0x242A2E)
+    )
+
+    /// 4. 杂志刊物 (Print Magazine Editorial — Warm Desk Backdrop + Ivory Book Sheets + Slate Indigo Accent)
+    static let editorialMagazine = BDMTheme(
+        id: .editorialMagazine,
+        colorScheme: .light,
+        sidebarBg: Color(hex: 0xF4F2ED),
+        paperBg: Color(hex: 0xF0EEE9),
+        cardBg: Color(hex: 0xFCFBF8),
+        panelBg: Color(hex: 0xF4F2ED),
+        statusBarBg: Color(hex: 0xF4F2ED),
+        inputBg: Color.white,
+        hairline: Color(hex: 0xE2DED6),
+        activePill: Color(hex: 0xE8E5DC),
+        hoverPill: Color(hex: 0xEEECE4),
+        accent: Color(hex: 0x2C4470),
+        accentHover: Color(hex: 0x22365B),
+        accentSoft: Color(hex: 0xEAEEF6),
+        accentText: Color(hex: 0x2C4470),
+        accentBorder: Color(hex: 0xD2DCEB),
+        spinePalette: [
+            Color(hex: 0x2C4470),
+            Color(hex: 0x8A5A44),
+            Color(hex: 0x4A6B5D),
+            Color(hex: 0x6E5B7B)
+        ],
+        tagColor: Color(hex: 0x2C4470),
+        keyColor: Color(hex: 0x8A5A44),
+        bodyInk: Color(hex: 0x1E1E1C),
+        titleInk: Color(hex: 0x1E1E1C),
+        mutedText: Color(hex: 0x7A7974),
+        secondaryText: Color(hex: 0x3D3D3A),
+        disciplineBg: Color(hex: 0xEAEEF6),
+        inlineCodeBg: Color(hex: 0xEFECE5),
+        focusedEditBg: Color(hex: 0xECE9E1),
+        diffTintBg: Color(hex: 0xFDF1F1),
+        diffAccent: Color(hex: 0xDF8A90),
+        deletedTintBg: Color(hex: 0xFBE9E9),
+        deletedAccent: Color(hex: 0xCF6A71),
+        reviewBadgeBg: Color(hex: 0xFDF1F1),
+        reviewBadgeText: Color(hex: 0xB8565E),
+        nsPaperBg: NSColor(hex: 0xFCFBF8),
+        nsTagColor: NSColor(hex: 0x2C4470),
+        nsKeyColor: NSColor(hex: 0x8A5A44),
+        nsBodyInk: NSColor(hex: 0x1E1E1C),
+        nsTitleInk: NSColor(hex: 0x1E1E1C),
+        nsMutedText: NSColor(hex: 0x7A7974),
+        nsCodeBg: NSColor(hex: 0xEAEEF6)
     )
 }
 

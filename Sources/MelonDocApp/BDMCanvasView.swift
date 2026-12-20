@@ -220,7 +220,24 @@ struct BDMCanvasView: View {
     private func documentCanvas(doc: BDMDocument) -> some View {
         let entries = state.currentReviewState?.entries ?? BDMBlockDiff.diff(baseline: doc, current: doc)
 
-        return ZStack(alignment: .trailing) {
+        return Group {
+            if state.isReaderMode && theme.id == .editorialMagazine {
+                BDMMagazineDocumentView(
+                    doc: doc,
+                    entries: entries,
+                    workspaceRootURL: state.workspaceURL,
+                    onPreviewFile: { state.quickLookModalURL = $0 },
+                    onAccept: { state.acceptBlock($0) },
+                    onRevert: { state.revertBlock($0) }
+                )
+            } else {
+                standardDocumentCanvas(doc: doc, entries: entries)
+            }
+        }
+    }
+
+    private func standardDocumentCanvas(doc: BDMDocument, entries: [BlockDiffEntry]) -> some View {
+        ZStack(alignment: .trailing) {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: state.isReaderMode ? 0 : 13) {
@@ -517,10 +534,10 @@ private struct ReaderBlockView: View {
                     .fill(MelonTheme.accentTeal.opacity(0.7))
                     .frame(width: 3)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("核心纪律")
+                    Text(block.disciplineLabel ?? "核心纪律")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(MelonTheme.accentGreenText)
-                    Text(editorialAttributed(block.content))
+                    Text(editorialAttributed(block.disciplineBody))
                         .font(MelonTheme.bodyFont)
                         .foregroundStyle(MelonTheme.bodyCharcoal)
                         .lineSpacing(4)
