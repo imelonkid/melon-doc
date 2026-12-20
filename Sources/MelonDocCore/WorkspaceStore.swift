@@ -124,19 +124,25 @@ public final class WorkspaceStore: @unchecked Sendable {
     // MARK: - Scanning & Listing
 
     /// Recursively scans the workspace into a tree of folders and `.md` files (optionally including attachments).
-    public func scanTree(includeAttachments: Bool = false) throws -> [WorkspaceNode] {
+    /// - Parameters:
+    ///   - includeAttachments: Whether to include non-Markdown files.
+    ///   - maxDepth: Maximum folder nesting depth (default `3`: depth 1 = top-level folder, depth 2 = child folder,
+    ///     depth 3 = grandchild folder; files inside depth-3 folders are included, deeper subfolders are omitted).
+    public func scanTree(includeAttachments: Bool = false, maxDepth: Int = 3) throws -> [WorkspaceNode] {
         var visitedDirs: Set<String> = [rootURL.path]
         return try buildNodes(
             in: rootURL,
             relativePrefix: "",
             includeAttachments: includeAttachments,
+            currentDepth: 0,
+            maxDepth: max(0, maxDepth),
             visitedDirs: &visitedDirs
         )
     }
 
-    /// Lists all `.md` documents in the workspace with optional subdirectory prefix and `<meta> tags` filtering.
-    public func listDocuments(prefix: String? = nil, tag: String? = nil) throws -> [DocumentSummary] {
-        let relPaths = try collectMarkdownRelativePaths()
+    /// Lists all `.md` documents in the workspace with optional subdirectory prefix, `<meta> tags`, and folder depth filtering.
+    public func listDocuments(prefix: String? = nil, tag: String? = nil, maxDepth: Int = 3) throws -> [DocumentSummary] {
+        let relPaths = try collectMarkdownRelativePaths(maxDepth: max(0, maxDepth))
         let normalizedPrefix = prefix?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedTag = tag?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
@@ -510,16 +516,25 @@ public final class WorkspaceStore: @unchecked Sendable {
         }
     }
 
-    private func collectMarkdownRelativePaths() throws -> [String] {
+    private func collectMarkdownRelativePaths(maxDepth: Int = 3) throws -> [String] {
         var result: [String] = []
         var visitedDirs: Set<String> = [rootURL.path]
-        try collectMarkdownPaths(in: rootURL, relativePrefix: "", visitedDirs: &visitedDirs, into: &result)
+        try collectMarkdownPaths(
+            in: rootURL,
+            relativePrefix: "",
+            currentDepth: 0,
+            maxDepth: max(0, maxDepth),
+            visitedDirs: &visitedDirs,
+            into: &result
+        )
         return result.sorted()
     }
 
     private func collectMarkdownPaths(
         in directory: URL,
         relativePrefix: String,
+        currentDepth: Int,
+        maxDepth: Int,
         visitedDirs: inout Set<String>,
         into result: inout [String]
     ) throws {
@@ -547,9 +562,18 @@ public final class WorkspaceStore: @unchecked Sendable {
             let relPath = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
 
             if isDir {
+                let nextDepth = currentDepth + 1
+                guard nextDepth <= maxDepth else { continue }
                 let canonical = item.resolvingSymlinksInPath().standardizedFileURL.path
                 guard visitedDirs.insert(canonical).inserted else { continue }
-                try collectMarkdownPaths(in: item, relativePrefix: relPath, visitedDirs: &visitedDirs, into: &result)
+                try collectMarkdownPaths(
+                    in: item,
+                    relativePrefix: relPath,
+                    currentDepth: nextDepth,
+                    maxDepth: maxDepth,
+                    visitedDirs: &visitedDirs,
+                    into: &result
+                )
             } else if name.lowercased().hasSuffix(".md") {
                 result.append(relPath)
             }
@@ -560,6 +584,8 @@ public final class WorkspaceStore: @unchecked Sendable {
         in directory: URL,
         relativePrefix: String,
         includeAttachments: Bool,
+        currentDepth: Int,
+        maxDepth: Int,
         visitedDirs: inout Set<String>
     ) throws -> [WorkspaceNode] {
         let items: [URL]
@@ -589,12 +615,16 @@ public final class WorkspaceStore: @unchecked Sendable {
             let relPath = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
 
             if isDir {
+                let nextDepth = currentDepth + 1
+                guard nextDepth <= maxDepth else { continue }
                 let canonical = item.resolvingSymlinksInPath().standardizedFileURL.path
                 guard visitedDirs.insert(canonical).inserted else { continue }
                 let children = try buildNodes(
                     in: item,
                     relativePrefix: relPath,
                     includeAttachments: includeAttachments,
+                    currentDepth: nextDepth,
+                    maxDepth: maxDepth,
                     visitedDirs: &visitedDirs
                 )
                 let folderPending = children.reduce(0) { $0 + $1.pendingDiffCount }

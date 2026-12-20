@@ -115,8 +115,8 @@ struct StatusBarView: View {
             .buttonStyle(.plain)
             .help("切换 BDM 源码模式 (⌘E)")
         }
-        .padding(.horizontal, 14)
-        .frame(height: 30)
+        .padding(.horizontal, 12)
+        .frame(height: 26)
         .background(MelonTheme.statusBarBg)
     }
 }

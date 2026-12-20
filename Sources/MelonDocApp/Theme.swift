@@ -2,61 +2,71 @@ import AppKit
 import SwiftUI
 
 enum MelonTheme {
-    // MARK: - Warm Paper & 3-Color Semantic Palette
-    static let sidebarBg = Color(hex: 0xF5F4F0)
-    static let paperBg = Color(hex: 0xFAFAF7)
-    static let panelBg = Color(hex: 0xF7F6F2)
-    static let statusBarBg = Color(hex: 0xF5F4F0)
-    static let hairline = Color(hex: 0xE6E5DF)
-    static let activePill = Color(hex: 0xEAE9E3)
-    static let hoverPill = Color(hex: 0xEFEFE9)
+    // MARK: - Snap AI Warm Cream & Deep Forest Teal Editorial Palette
+    static let sidebarBg = Color(hex: 0xF4F1E8)
+    static let paperBg = Color(hex: 0xF7F5EE)
+    static let cardBg = Color(hex: 0xFCFBF7)
+    static let panelBg = Color(hex: 0xF4F1E8)
+    static let statusBarBg = Color(hex: 0xF4F1E8)
+    static let hairline = Color(hex: 0xE8E4D9)
+    static let activePill = Color(hex: 0xEAE7DE)
+    static let hoverPill = Color(hex: 0xEFECE3)
 
-    /// Sage Green — structural tags `<tag>` and `</>` + diff accent
-    static let tagSage = Color(hex: 0x2E7D52)
-    /// Warm Amber-Brown — keys in `<meta>`, `<specs>`, `<io>`, `<decision>`
+    /// Primary Accent — Deep Forest Teal (#1B6B63)
+    static let accentTeal = Color(hex: 0x1B6B63)
+    static let accentTealHover = Color(hex: 0x15564F)
+    static let accentTealSoft = Color(hex: 0xE6F1EF)
+
+    /// Notebook Spine Accents
+    static let spineTeal = Color(hex: 0x1B6B63)
+    static let spineTerracotta = Color(hex: 0xB85C4F)
+    static let spineAmber = Color(hex: 0xB07D3B)
+    static let spineSlate = Color(hex: 0x3D6585)
+
+    /// BDM 3-Color Semantic Tokens (aligned with Forest Teal & Warm Ink)
+    static let tagSage = Color(hex: 0x1B6B63)
     static let keyAmber = Color(hex: 0x9A5B13)
-    /// Deep Charcoal — primary body text
-    static let bodyCharcoal = Color(hex: 0x242422)
-    /// Title Ink — H1 document heading
-    static let titleInk = Color(hex: 0x1D1D1B)
-    /// Muted metadata / secondary captions
-    static let mutedText = Color(hex: 0x7A7972)
-    static let secondaryText = Color(hex: 0x5B5A54)
+    static let bodyCharcoal = Color(hex: 0x1F2421)
+    static let titleInk = Color(hex: 0x1F2421)
+    static let mutedText = Color(hex: 0x6E736E)
+    static let secondaryText = Color(hex: 0x4E544F)
 
-    /// Discipline highlight background (#F3F2EC, 6pt corner radius, zero border)
-    static let disciplineBg = Color(hex: 0xF3F2EC)
-    /// Focused inline block edit background (#F2F1EA)
-    static let focusedEditBg = Color(hex: 0xF2F1EA)
-    /// Subtle warm-sage tint for pending Agent diff blocks
-    static let diffTintBg = Color(hex: 0xF2F5F2)
-    /// Subtle warm-rose tint for deleted blocks awaiting review
-    static let deletedTintBg = Color(hex: 0xF8F1F0)
-    static let deletedAccent = Color(hex: 0xB84A39)
+    /// Discipline highlight & focused edit surfaces
+    static let disciplineBg = Color(hex: 0xEFECE2)
+    static let focusedEditBg = Color(hex: 0xECE8DC)
+    /// Subtle teal tint for pending Agent diff blocks
+    static let diffTintBg = Color(hex: 0xEDF4F2)
+    /// Subtle rose tint for deleted blocks awaiting review
+    static let deletedTintBg = Color(hex: 0xF8EFEF)
+    static let deletedAccent = Color(hex: 0xB85C4F)
 
-    /// Top review badge palette
-    static let reviewBadgeBg = Color(hex: 0xF3EFE3)
-    static let reviewBadgeText = Color(hex: 0x8C6226)
+    /// Review badge palette
+    static let reviewBadgeBg = Color(hex: 0xE6F1EF)
+    static let reviewBadgeText = Color(hex: 0x1B6B63)
 
-    /// Agent thread icon accent
-    static let agentAccent = Color(hex: 0x4F63D2)
+    /// Agent icon accent
+    static let agentAccent = Color(hex: 0x1B6B63)
 
     // MARK: - AppKit NSColor counterparts (for NSTextView syntax highlighting)
-    static let nsPaperBg = NSColor(hex: 0xFAFAF7)
-    static let nsTagSage = NSColor(hex: 0x2E7D52)
+    static let nsPaperBg = NSColor(hex: 0xF7F5EE)
+    static let nsTagSage = NSColor(hex: 0x1B6B63)
     static let nsKeyAmber = NSColor(hex: 0x9A5B13)
-    static let nsBodyCharcoal = NSColor(hex: 0x242422)
-    static let nsTitleInk = NSColor(hex: 0x1D1D1B)
-    static let nsMutedText = NSColor(hex: 0x7A7972)
-    static let nsCodeBg = NSColor(hex: 0xF3F2EC)
+    static let nsBodyCharcoal = NSColor(hex: 0x1F2421)
+    static let nsTitleInk = NSColor(hex: 0x1F2421)
+    static let nsMutedText = NSColor(hex: 0x6E736E)
+    static let nsCodeBg = NSColor(hex: 0xEFECE2)
 
-    // MARK: - Typography
-    static let titleFont = Font.system(size: 30, weight: .bold, design: .default)
-    static let monoTagFont = Font.system(size: 13.5, weight: .medium, design: .monospaced)
-    static let monoKeyFont = Font.system(size: 13.5, weight: .medium, design: .monospaced)
-    static let bodyFont = Font.system(size: 14.5, weight: .regular, design: .default)
-    static let sidebarItemFont = Font.system(size: 13, weight: .regular, design: .default)
-    static let sidebarSectionFont = Font.system(size: 11.5, weight: .medium, design: .default)
-    static let statusFont = Font.system(size: 11.5, weight: .regular, design: .default)
+    // MARK: - Editorial Typography
+    static let brandSerifFont = Font.system(size: 22, weight: .bold, design: .serif).italic()
+    static let titleFont = Font.system(size: 24, weight: .bold, design: .serif)
+    static let cardTitleSerifFont = Font.system(size: 14, weight: .semibold, design: .serif)
+    static let eyebrowFont = Font.system(size: 9.5, weight: .bold, design: .default)
+    static let monoTagFont = Font.system(size: 12.5, weight: .medium, design: .monospaced)
+    static let monoKeyFont = Font.system(size: 12.5, weight: .medium, design: .monospaced)
+    static let bodyFont = Font.system(size: 13.5, weight: .regular, design: .default)
+    static let sidebarItemFont = Font.system(size: 12.5, weight: .regular, design: .default)
+    static let sidebarSectionFont = Font.system(size: 10, weight: .semibold, design: .default)
+    static let statusFont = Font.system(size: 11, weight: .regular, design: .default)
 }
 
 extension Color {

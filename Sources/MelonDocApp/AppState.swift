@@ -3,6 +3,11 @@ import Foundation
 import MelonDocCore
 import SwiftUI
 
+enum MainPane: Equatable {
+    case chat
+    case document
+}
+
 enum CanvasMode: String, CaseIterable, Identifiable {
     case reader = "阅读"
     case bdmEdit = "BDM 编辑"
@@ -25,6 +30,33 @@ enum ActiveModal: Identifiable, Equatable {
     }
 }
 
+struct AgentDocumentRef: Identifiable, Equatable {
+    let id: String
+    let relativePath: String
+    let title: String
+    let blockID: String?
+    let badge: String?
+    let snippet: String
+    let isPendingDiff: Bool
+
+    init(
+        relativePath: String,
+        title: String,
+        blockID: String? = nil,
+        badge: String? = nil,
+        snippet: String = "",
+        isPendingDiff: Bool = false
+    ) {
+        self.id = "\(relativePath)::\(blockID ?? "doc")::\(badge ?? "")"
+        self.relativePath = relativePath
+        self.title = title
+        self.blockID = blockID
+        self.badge = badge
+        self.snippet = snippet
+        self.isPendingDiff = isPendingDiff
+    }
+}
+
 struct AgentMessage: Identifiable, Equatable {
     enum Role: Equatable {
         case user
@@ -38,6 +70,7 @@ struct AgentMessage: Identifiable, Equatable {
     let timestamp: Date
     let affectedPath: String?
     let affectedBlockID: String?
+    let references: [AgentDocumentRef]
 
     init(
         id: UUID = UUID(),
@@ -45,7 +78,8 @@ struct AgentMessage: Identifiable, Equatable {
         text: String,
         timestamp: Date = Date(),
         affectedPath: String? = nil,
-        affectedBlockID: String? = nil
+        affectedBlockID: String? = nil,
+        references: [AgentDocumentRef] = []
     ) {
         self.id = id
         self.role = role
@@ -53,6 +87,7 @@ struct AgentMessage: Identifiable, Equatable {
         self.timestamp = timestamp
         self.affectedPath = affectedPath
         self.affectedBlockID = affectedBlockID
+        self.references = references
     }
 }
 
@@ -105,7 +140,7 @@ private actor WorkspaceWorker {
         try? newStore.rebuildSearchIndex()
         self.store = newStore
 
-        let nodes = try newStore.scanTree(includeAttachments: includeAttachments)
+        let nodes = try newStore.scanTree(includeAttachments: includeAttachments, maxDepth: 3)
         let pendingReviews = try newStore.allPendingReviews()
 
         let defaultCandidates = ["架构决策记录.md", "BDM 语法规范.md", "AGENTS.md"]
@@ -140,7 +175,7 @@ private actor WorkspaceWorker {
 
     func scanTreeAndReviews(includeAttachments: Bool) throws -> TreeAndReviews {
         guard let store else { return TreeAndReviews(nodes: [], pendingReviews: []) }
-        let nodes = try store.scanTree(includeAttachments: includeAttachments)
+        let nodes = try store.scanTree(includeAttachments: includeAttachments, maxDepth: 3)
         let reviews = try store.allPendingReviews()
         return TreeAndReviews(nodes: nodes, pendingReviews: reviews)
     }
@@ -305,7 +340,8 @@ final class AppState: ObservableObject {
     @Published var navigationHistory: [String] = []
     @Published var historyIndex: Int = -1
 
-    // MARK: - Editing & View Modes (Default: Clean Editorial Reader Mode)
+    // MARK: - Main Entry Pane & View Modes (Default: AI Chat Entry + Clean Reader Mode for Docs)
+    @Published var mainPane: MainPane = .chat
     @Published var canvasMode: CanvasMode = .reader
     @Published var editingBlockID: String?
     @Published var sourceDraftText: String = ""
@@ -321,7 +357,7 @@ final class AppState: ObservableObject {
     @Published var searchResults: [SearchMatch] = []
     @Published var isSearchFocused: Bool = false
 
-    // MARK: - Agent Panel
+    // MARK: - Agent Chat
     @Published var agentThreads: [AgentThread] = []
     @Published var selectedThreadID: UUID?
     @Published var agentInputText: String = ""
@@ -348,6 +384,14 @@ final class AppState: ObservableObject {
     init() {
         loadPreferences()
         seedDefaultThreads()
+
+        let args = CommandLine.arguments
+        if let paneIdx = args.firstIndex(of: "--pane"), paneIdx + 1 < args.count {
+            if args[paneIdx + 1].lowercased() == "document" {
+                mainPane = .document
+            }
+        }
+
         if let initial = resolveInitialWorkspaceURL() {
             openWorkspace(url: initial)
         }
@@ -428,7 +472,22 @@ final class AppState: ObservableObject {
         """
     }
 
-    // MARK: - Mode Switching
+    // MARK: - Pane & Mode Switching
+
+    func showChatPane() {
+        if mainPane == .document && canvasMode == .source {
+            commitSourceModeIfNeeded()
+        }
+        mainPane = .chat
+    }
+
+    func openCurrentOrFirstDocument() {
+        if currentDocument != nil || selectedAttachmentURL != nil {
+            mainPane = .document
+        } else if let first = firstMarkdownInNodes(nodes) {
+            selectDocument(relativePath: first, recordHistory: true)
+        }
+    }
 
     func setCanvasMode(_ newMode: CanvasMode) {
         guard newMode != canvasMode else { return }
@@ -443,6 +502,9 @@ final class AppState: ObservableObject {
     }
 
     func toggleSourceMode() {
+        if mainPane == .chat {
+            openCurrentOrFirstDocument()
+        }
         if canvasMode == .source {
             setCanvasMode(.reader)
         } else {
@@ -580,6 +642,7 @@ final class AppState: ObservableObject {
             selectDocument(relativePath: node.relativePath, recordHistory: true)
         } else {
             let relPath = node.relativePath
+            mainPane = .document
             Task {
                 if let url = await worker.resolveSafeURL(relativePath: relPath) {
                     self.selectedRelativePath = nil
@@ -593,11 +656,12 @@ final class AppState: ObservableObject {
     }
 
     func selectDocument(relativePath: String, recordHistory: Bool = true, focusBlockID: String? = nil) {
-        if canvasMode == .source {
+        if mainPane == .document && canvasMode == .source {
             commitSourceModeIfNeeded()
         }
         editingBlockID = nil
         selectedAttachmentURL = nil
+        mainPane = .document
 
         selectionGeneration += 1
         let gen = selectionGeneration
@@ -703,6 +767,7 @@ final class AppState: ObservableObject {
                 self.currentReviewState = payload.reviewState
                 self.sourceDraftText = payload.document.rawText
                 self.activeSectionBlockID = payload.document.blocks.first?.id
+                self.mainPane = .document
                 self.showToast("已新建文档 \(payload.document.relativePath)")
             } catch {
                 self.showToast("新建失败：\(error.localizedDescription)")
@@ -887,43 +952,112 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: - Built-in Agent Panel & Live Diff Demo
+    // MARK: - AI Chat & Quick Workspace Actions
 
     func startNewAgentThread() {
         let thread = AgentThread(
-            title: "新知识库维护对话",
+            title: "新知识库对话",
             relativeTimeLabel: "刚刚",
             messages: [
                 AgentMessage(
                     role: .assistant,
-                    text: "你好！你可以输入维护指令，或点击下方快捷操作测试 BDM 块级原子更新与 Diff 审阅流程。"
+                    text: "已连接到当前知识库空间。你可以直接提问检索文档、汇总待审阅变更，或让 Agent 原子更新某个文档块。"
                 )
             ]
         )
         agentThreads.insert(thread, at: 0)
         selectedThreadID = thread.id
-        isAgentPanelVisible = true
+        mainPane = .chat
     }
 
     func selectAgentThread(_ thread: AgentThread) {
         selectedThreadID = thread.id
-        isAgentPanelVisible = true
+        mainPane = .chat
     }
 
-    func simulateAgentUpdateDecision() {
-        guard let path = selectedRelativePath, let doc = currentDocument else {
-            showToast("请先打开一篇文档")
+    func runQuickSummaryPendingChanges() {
+        let reviews = allPendingReviews
+        if reviews.isEmpty {
+            appendToActiveThread(
+                userText: "总结空间待审阅变更",
+                assistantText: "当前空间「\(workspaceName)」共有 0 处待审阅变更，所有文档均已与基线同步。点击「模拟 Agent 更新文档块」可立即体验块级 Diff 审阅。"
+            )
             return
         }
-        isAgentPanelVisible = true
-        let targetBlock = doc.blocks.first(where: { $0.kind == .decision })
+
+        let refs: [AgentDocumentRef] = reviews.flatMap { review in
+            review.pendingEntries.map { entry in
+                AgentDocumentRef(
+                    relativePath: review.relativePath,
+                    title: review.relativePath,
+                    blockID: entry.blockID,
+                    badge: "\(entry.blockID) · 待审阅",
+                    snippet: (entry.currentBlock ?? entry.baselineBlock)?.content ?? "",
+                    isPendingDiff: true
+                )
+            }
+        }
+
+        appendToActiveThread(
+            userText: "总结空间待审阅变更",
+            assistantText: "当前空间共有 \(reviews.count) 篇文档、\(totalPendingCount) 处块级变更待审阅。点击下方卡片可直接定位并审阅：",
+            references: refs
+        )
+    }
+
+    func runQuickSearchArchitectureDecisions() {
+        isAgentRunning = true
+        appendMessageToActiveThread(AgentMessage(role: .user, text: "检索架构决策"))
+
+        Task {
+            let matches = await worker.search(query: "ADR", limit: 6)
+            let fallbackMatches = matches.isEmpty ? await worker.search(query: "架构", limit: 6) : matches
+            self.isAgentRunning = false
+
+            if fallbackMatches.isEmpty {
+                self.appendMessageToActiveThread(
+                    AgentMessage(role: .assistant, text: "未在当前空间检索到与架构决策匹配的片段。")
+                )
+                return
+            }
+
+            let refs = fallbackMatches.map { match in
+                AgentDocumentRef(
+                    relativePath: match.relativePath,
+                    title: match.title,
+                    blockID: match.blockID,
+                    badge: match.blockID,
+                    snippet: match.snippet,
+                    isPendingDiff: false
+                )
+            }
+            self.appendMessageToActiveThread(
+                AgentMessage(
+                    role: .assistant,
+                    text: "在当前知识库中检索到 \(refs.count) 条架构决策相关片段，点击任意卡片可直达对应段落：",
+                    references: refs
+                )
+            )
+        }
+    }
+
+    func simulateAgentUpdateDecision(switchToDocument: Bool = true) {
+        guard let path = selectedRelativePath ?? firstMarkdownInNodes(nodes) else {
+            showToast("请先打开包含文档的知识库")
+            return
+        }
+        if switchToDocument {
+            mainPane = .document
+            isAgentPanelVisible = true
+        }
+        let targetBlock = currentDocument?.blocks.first(where: { $0.kind == .decision })
         let includeAttachments = showAttachmentsInTree
         markSelfWriteSuppression()
 
         let updatedContent = """
         标题: ADR-001 原生阅读画布与 AI 块级协同
-        结论: 默认呈现纯净阅读排版，按需切换 BDM 编辑或 ⌘E 源码模式；CLI / MCP 块级原子写入并进入 Diff 审阅。
-        理由: 兼顾日常零干扰阅读体验与 AI Agent 精准维护能力，避免静默覆盖。
+        结论: 默认以 AI 对话为入口，点击文档进入纯净阅读模式，按需切换 BDM 编辑或 ⌘E 源码模式；CLI / MCP 块级原子写入并进入 Diff 审阅。
+        理由: 兼顾高频 AI 对话检索、零干扰阅读与精准块级维护，避免静默覆盖。
         """
 
         Task {
@@ -932,7 +1066,7 @@ final class AppState: ObservableObject {
                 let blockID: String
                 let tree: WorkspaceWorker.TreeAndReviews
 
-                if let existing = targetBlock {
+                if let existing = targetBlock, path == self.selectedRelativePath {
                     let res = try await worker.updateBlock(
                         relativePath: path,
                         blockID: existing.id,
@@ -944,30 +1078,57 @@ final class AppState: ObservableObject {
                     blockID = res.1.id
                     tree = res.2
                 } else {
-                    let res = try await worker.appendBlock(
-                        relativePath: path,
-                        tag: "decision",
-                        content: updatedContent,
-                        updateBaseline: false,
-                        includeAttachments: includeAttachments
-                    )
-                    payload = res.0
-                    blockID = res.1.id
-                    tree = res.2
+                    let docPayload = try await worker.readDocumentAndReview(relativePath: path)
+                    if let existing = docPayload.document.blocks.first(where: { $0.kind == .decision }) {
+                        let res = try await worker.updateBlock(
+                            relativePath: path,
+                            blockID: existing.id,
+                            content: updatedContent,
+                            updateBaseline: false,
+                            includeAttachments: includeAttachments
+                        )
+                        payload = res.0
+                        blockID = res.1.id
+                        tree = res.2
+                    } else {
+                        let res = try await worker.appendBlock(
+                            relativePath: path,
+                            tag: "decision",
+                            content: updatedContent,
+                            updateBaseline: false,
+                            includeAttachments: includeAttachments
+                        )
+                        payload = res.0
+                        blockID = res.1.id
+                        tree = res.2
+                    }
                 }
 
+                self.selectedRelativePath = payload.document.relativePath
                 self.currentDocument = payload.document
                 self.sourceDraftText = payload.document.rawText
                 self.currentReviewState = payload.reviewState
                 self.nodes = tree.nodes
                 self.allPendingReviews = tree.pendingReviews
-                self.scrollToBlock(blockID)
+                if switchToDocument {
+                    self.scrollToBlock(blockID)
+                }
+
+                let ref = AgentDocumentRef(
+                    relativePath: payload.document.relativePath,
+                    title: payload.document.title,
+                    blockID: blockID,
+                    badge: "\(blockID) · 待审阅",
+                    snippet: "已更新决策结论并保留基线快照，点击前往审阅（接受 / 还原）",
+                    isPendingDiff: true
+                )
 
                 self.appendToActiveThread(
-                    userText: "模拟 Agent 更新 <decision> 块",
-                    assistantText: "已原子更新 `\(path)` 的 `\(blockID)` 块（保留基线快照）。请在画布中查看鼠尾草绿 Diff 标记并点击「接受」或「还原」。",
-                    affectedPath: path,
-                    affectedBlockID: blockID
+                    userText: "模拟 Agent 更新文档块",
+                    assistantText: "已原子更新 `\(payload.document.relativePath)` 的 `\(blockID)` 块并保留基线快照。点击下方卡片进入阅读画布审阅：",
+                    affectedPath: payload.document.relativePath,
+                    affectedBlockID: blockID,
+                    references: [ref]
                 )
                 self.showToast("Agent 已更新 \(blockID)，待审阅")
             } catch {
@@ -977,17 +1138,16 @@ final class AppState: ObservableObject {
     }
 
     func simulateAgentAppendLog() {
-        guard let path = selectedRelativePath, let doc = currentDocument else {
+        guard let path = selectedRelativePath ?? firstMarkdownInNodes(nodes) else {
             showToast("请先打开一篇文档")
             return
         }
-        isAgentPanelVisible = true
 
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         let stamp = formatter.string(from: Date())
         let entryLine = "\(stamp): AI Agent 巡检完成，校验了 BDM 块结构并补充审阅记录。"
-        let existingLog = doc.blocks.last(where: { $0.kind == .log })
+        let existingLog = currentDocument?.blocks.last(where: { $0.kind == .log })
         let includeAttachments = showAttachmentsInTree
         markSelfWriteSuppression()
 
@@ -997,7 +1157,7 @@ final class AppState: ObservableObject {
                 let blockID: String
                 let tree: WorkspaceWorker.TreeAndReviews
 
-                if let logBlock = existingLog {
+                if let logBlock = existingLog, path == self.selectedRelativePath {
                     let merged = logBlock.content.isEmpty ? entryLine : "\(logBlock.content)\n\(entryLine)"
                     let res = try await worker.updateBlock(
                         relativePath: path,
@@ -1027,13 +1187,22 @@ final class AppState: ObservableObject {
                 self.currentReviewState = payload.reviewState
                 self.nodes = tree.nodes
                 self.allPendingReviews = tree.pendingReviews
-                self.scrollToBlock(blockID)
+
+                let ref = AgentDocumentRef(
+                    relativePath: payload.document.relativePath,
+                    title: payload.document.title,
+                    blockID: blockID,
+                    badge: "\(blockID) · 待审阅",
+                    snippet: entryLine,
+                    isPendingDiff: true
+                )
 
                 self.appendToActiveThread(
-                    userText: "补充 <log> 巡检记录",
-                    assistantText: "已将最新巡检日志写入 `\(blockID)`，等待你的块级审阅。",
-                    affectedPath: path,
-                    affectedBlockID: blockID
+                    userText: "补充巡检日志",
+                    assistantText: "已将最新巡检日志写入 `\(blockID)`，等待你的块级审阅：",
+                    affectedPath: payload.document.relativePath,
+                    affectedBlockID: blockID,
+                    references: [ref]
                 )
                 self.showToast("Agent 已更新 \(blockID)")
             } catch {
@@ -1053,8 +1222,12 @@ final class AppState: ObservableObject {
             return
         }
 
-        if prompt.localizedCaseInsensitiveContains("decision") || prompt.contains("决策") {
-            simulateAgentUpdateDecision()
+        if prompt.contains("待审阅") || prompt.contains("变更") || prompt.localizedCaseInsensitiveContains("diff") {
+            runQuickSummaryPendingChanges()
+            return
+        }
+        if prompt.localizedCaseInsensitiveContains("decision") || prompt.contains("更新") {
+            simulateAgentUpdateDecision(switchToDocument: mainPane == .document)
             return
         }
         if prompt.localizedCaseInsensitiveContains("log") || prompt.contains("日志") {
@@ -1062,66 +1235,38 @@ final class AppState: ObservableObject {
             return
         }
 
-        guard let path = selectedRelativePath, let doc = currentDocument else {
-            appendToActiveThread(
-                userText: prompt,
-                assistantText: "当前尚未打开文档。请先在左侧「访问空间」中选择一篇 `.md` 文档。"
-            )
-            return
-        }
-
-        let summaryBlock = doc.blocks.first(where: { $0.kind == .summary })
-        let includeAttachments = showAttachmentsInTree
-        markSelfWriteSuppression()
+        // Default local workspace FTS5 search + clickable document cards
+        isAgentRunning = true
+        appendMessageToActiveThread(AgentMessage(role: .user, text: prompt))
 
         Task {
-            do {
-                let payload: WorkspaceWorker.DocumentPayload
-                let blockID: String
-                let tree: WorkspaceWorker.TreeAndReviews
+            let matches = await worker.search(query: prompt, limit: 6)
+            self.isAgentRunning = false
 
-                if let summaryBlock {
-                    let updatedSummary = "\(summaryBlock.content)\n\n（Agent 维护补充：\(prompt)）"
-                    let res = try await worker.updateBlock(
-                        relativePath: path,
-                        blockID: summaryBlock.id,
-                        content: updatedSummary,
-                        updateBaseline: false,
-                        includeAttachments: includeAttachments
+            if !matches.isEmpty {
+                let refs = matches.map { match in
+                    AgentDocumentRef(
+                        relativePath: match.relativePath,
+                        title: match.title,
+                        blockID: match.blockID,
+                        badge: match.blockID,
+                        snippet: match.snippet,
+                        isPendingDiff: false
                     )
-                    payload = res.0
-                    blockID = res.1.id
-                    tree = res.2
-                } else {
-                    let res = try await worker.appendBlock(
-                        relativePath: path,
-                        tag: "summary",
-                        content: prompt,
-                        updateBaseline: false,
-                        includeAttachments: includeAttachments
-                    )
-                    payload = res.0
-                    blockID = res.1.id
-                    tree = res.2
                 }
-
-                self.currentDocument = payload.document
-                self.sourceDraftText = payload.document.rawText
-                self.currentReviewState = payload.reviewState
-                self.nodes = tree.nodes
-                self.allPendingReviews = tree.pendingReviews
-                self.scrollToBlock(blockID)
-
-                self.appendToActiveThread(
-                    userText: prompt,
-                    assistantText: "已按指令更新 `\(blockID)` 块。你可以直接在画布右上角点击「接受」或「还原」。",
-                    affectedPath: path,
-                    affectedBlockID: blockID
+                self.appendMessageToActiveThread(
+                    AgentMessage(
+                        role: .assistant,
+                        text: "在当前知识库中找到 \(refs.count) 条与「\(prompt)」相关的片段，点击卡片可直接打开文档：",
+                        references: refs
+                    )
                 )
-            } catch {
-                self.appendToActiveThread(
-                    userText: prompt,
-                    assistantText: "执行块级写入时出错：\(error.localizedDescription)"
+            } else {
+                self.appendMessageToActiveThread(
+                    AgentMessage(
+                        role: .assistant,
+                        text: "未检索到与「\(prompt)」直接匹配的本地片段。你可以尝试输入文档关键词（如 `FTS5`、`BDM`、`ADR`），或在右上角终端图标配置外部 CLI Agent。"
+                    )
                 )
             }
         }
@@ -1176,7 +1321,9 @@ final class AppState: ObservableObject {
                 self.isAgentRunning = false
                 self.appendMessageToActiveThread(AgentMessage(role: .assistant, text: outputText))
                 if let path = self.selectedRelativePath {
+                    let prevPane = self.mainPane
                     self.selectDocument(relativePath: path, recordHistory: false)
+                    self.mainPane = prevPane
                 }
             }
         }
@@ -1217,7 +1364,8 @@ final class AppState: ObservableObject {
         userText: String,
         assistantText: String,
         affectedPath: String? = nil,
-        affectedBlockID: String? = nil
+        affectedBlockID: String? = nil,
+        references: [AgentDocumentRef] = []
     ) {
         appendMessageToActiveThread(AgentMessage(role: .user, text: userText))
         appendMessageToActiveThread(
@@ -1225,7 +1373,8 @@ final class AppState: ObservableObject {
                 role: .assistant,
                 text: assistantText,
                 affectedPath: affectedPath,
-                affectedBlockID: affectedBlockID
+                affectedBlockID: affectedBlockID,
+                references: references
             )
         )
     }
@@ -1243,7 +1392,7 @@ final class AppState: ObservableObject {
         guard let id = selectedThreadID,
               let idx = agentThreads.firstIndex(where: { $0.id == id })
         else { return }
-        if agentThreads[idx].title == "新知识库维护对话" && message.role == .user {
+        if agentThreads[idx].title == "新知识库对话" && message.role == .user {
             agentThreads[idx].title = String(message.text.prefix(24))
         }
         agentThreads[idx].relativeTimeLabel = "刚刚"
@@ -1255,8 +1404,27 @@ final class AppState: ObservableObject {
             title: "整理架构决策并更新摘要",
             relativeTimeLabel: "2m",
             messages: [
-                AgentMessage(role: .user, text: "帮我检查当前文档中的架构决策，并确认是否符合本地纯文本唯一事实源原则。"),
-                AgentMessage(role: .assistant, text: "已检查 `架构决策记录.md`，当前包含 ADR-001 至 ADR-003。点击下方「模拟 Agent 更新 <decision> 块」可实时体验块级 Diff 审阅。")
+                AgentMessage(role: .user, text: "帮我检查当前知识库中的核心架构决策与存储引擎设计。"),
+                AgentMessage(
+                    role: .assistant,
+                    text: "已索引本地空间文档（支持最多三级目录）。你可以点击下方卡片直达文档阅读，或在底部输入关键词检索、下达块级维护指令：",
+                    references: [
+                        AgentDocumentRef(
+                            relativePath: "架构决策记录.md",
+                            title: "架构决策记录（ADR）",
+                            blockID: "decision#0",
+                            badge: "ADR",
+                            snippet: "ADR-001 本地纯文本目录作为唯一事实源 · 原生 Swift 零依赖"
+                        ),
+                        AgentDocumentRef(
+                            relativePath: "研究/架构/存储/FTS5分词与索引.md",
+                            title: "FTS5 分词与索引",
+                            blockID: "summary#0",
+                            badge: "3级目录",
+                            snippet: "本地 SQLite3 FTS5 派生缓存与中文前缀检索设计"
+                        )
+                    ]
+                )
             ]
         )
         let t2 = AgentThread(
@@ -1327,5 +1495,13 @@ final class AppState: ObservableObject {
             return "示例知识库"
         }
         return name
+    }
+
+    private func firstMarkdownInNodes(_ nodes: [WorkspaceNode]) -> String? {
+        for node in nodes {
+            if !node.isDirectory && node.isMarkdown { return node.relativePath }
+            if let children = node.children, let found = firstMarkdownInNodes(children) { return found }
+        }
+        return nil
     }
 }

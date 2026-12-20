@@ -7,24 +7,32 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            sidebarTopControls
+            // Top bar: brand header + right-aligned collapse toggle
+            sidebarHeader
+
+            // Compact Search
+            compactSearchBar
 
             if !state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 searchResultsList
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 20) {
-                        conversationsSection
+                    VStack(alignment: .leading, spacing: 11) {
+                        primaryNavSection
+                        primaryCTAButton
+                        recentThreadsSection
                         workspaceTreeSection
-                        moreSection
                     }
                     .padding(.horizontal, 12)
-                    .padding(.top, 10)
-                    .padding(.bottom, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 12)
                 }
             }
+
+            Divider().overlay(MelonTheme.hairline)
+            bottomWorkspaceSwitcher
         }
-        .frame(width: 256)
+        .frame(width: 228)
         .background(MelonTheme.sidebarBg)
         .onChange(of: state.isSearchFocused) { _, focused in
             if focused {
@@ -33,87 +41,287 @@ struct SidebarView: View {
         }
     }
 
-    // MARK: - Top Controls (Search + New Note)
+    // MARK: - Brand Header + Collapse Toggle
 
-    private var sidebarTopControls: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(MelonTheme.mutedText)
-                    TextField("搜索知识库 (FTS5)…", text: $state.searchQuery)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(MelonTheme.bodyCharcoal)
-                        .focused($searchFieldFocused)
-                        .onChange(of: state.searchQuery) { _, _ in
-                            state.performSearch()
-                        }
-                    if !state.searchQuery.isEmpty {
-                        Button {
-                            state.searchQuery = ""
-                            state.searchResults = []
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(MelonTheme.mutedText)
-                        }
-                        .buttonStyle(.plain)
+    private var sidebarHeader: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("MELON · DOC")
+                    .font(MelonTheme.eyebrowFont)
+                    .tracking(1.4)
+                    .foregroundStyle(MelonTheme.mutedText)
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        state.isSidebarVisible = false
                     }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 13))
+                        .foregroundStyle(MelonTheme.mutedText)
+                        .frame(width: 22, height: 22)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.white.opacity(0.65))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(MelonTheme.hairline, lineWidth: 1)
-                        )
-                )
+                .buttonStyle(.plain)
+                .help("收起侧边栏 (⌘\\)")
+            }
 
+            Text("Melon.")
+                .font(MelonTheme.brandSerifFont)
+                .foregroundStyle(MelonTheme.titleInk)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+    }
+
+    // MARK: - Compact Search Bar
+
+    private var compactSearchBar: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(MelonTheme.mutedText)
+            TextField("搜索知识库…", text: $state.searchQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(MelonTheme.bodyCharcoal)
+                .focused($searchFieldFocused)
+                .onChange(of: state.searchQuery) { _, _ in
+                    state.performSearch()
+                }
+            if !state.searchQuery.isEmpty {
+                Button {
+                    state.searchQuery = ""
+                    state.searchResults = []
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(MelonTheme.mutedText)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(MelonTheme.cardBg)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(MelonTheme.hairline, lineWidth: 1)
+                )
+        )
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+    }
+
+    // MARK: - Primary Nav (Snap AI style with right-edge teal indicator)
+
+    private var primaryNavSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            navRow(
+                icon: "sparkles",
+                title: "对话",
+                isActive: state.mainPane == .chat,
+                badge: nil
+            ) {
+                state.showChatPane()
+            }
+
+            navRow(
+                icon: "books.vertical",
+                title: "知识库",
+                isActive: state.mainPane == .document,
+                badge: nil
+            ) {
+                state.openCurrentOrFirstDocument()
+            }
+
+            navRow(
+                icon: "clock.arrow.circlepath",
+                title: "变更历史",
+                isActive: false,
+                badge: state.totalPendingCount > 0 ? "\(state.totalPendingCount)" : nil
+            ) {
+                state.activeModal = .changeHistory
+            }
+
+            navRow(
+                icon: "link",
+                title: "MCP 接入",
+                isActive: false,
+                badge: nil
+            ) {
+                state.activeModal = .mcpIntegration
+            }
+        }
+    }
+
+    private func navRow(
+        icon: String,
+        title: String,
+        isActive: Bool,
+        badge: String?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(isActive ? MelonTheme.accentTeal : MelonTheme.mutedText)
+                    .frame(width: 15)
+                Text(title)
+                    .font(.system(size: 12.5, weight: isActive ? .semibold : .regular, design: .serif))
+                    .foregroundStyle(isActive ? MelonTheme.titleInk : MelonTheme.secondaryText)
+                Spacer()
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(MelonTheme.accentTeal)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(MelonTheme.accentTealSoft))
+                }
+                if isActive {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(MelonTheme.accentTeal)
+                        .frame(width: 2.5, height: 14)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isActive ? MelonTheme.activePill : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Full-Width Deep Teal Pill CTA Button
+
+    private var primaryCTAButton: some View {
+        Button {
+            state.startNewAgentThread()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11.5, weight: .bold))
+                Text("新建对话")
+                    .font(.system(size: 12.5, weight: .semibold))
+            }
+            .foregroundStyle(Color.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(
+                Capsule()
+                    .fill(MelonTheme.accentTeal)
+                    .shadow(color: MelonTheme.accentTeal.opacity(0.22), radius: 4, y: 2)
+            )
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 2)
+    }
+
+    // MARK: - Recent Conversations
+
+    private var recentThreadsSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("RECENT CHATS")
+                    .font(MelonTheme.eyebrowFont)
+                    .tracking(1.1)
+                    .foregroundStyle(MelonTheme.mutedText)
+                Spacer()
+            }
+            .padding(.horizontal, 4)
+
+            ForEach(state.agentThreads.prefix(3)) { thread in
+                let isSelected = state.mainPane == .chat && state.selectedThreadID == thread.id
+                Button {
+                    state.selectAgentThread(thread)
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(isSelected ? MelonTheme.accentTeal : MelonTheme.mutedText.opacity(0.4))
+                            .frame(width: 4.5, height: 4.5)
+                        Text(thread.title)
+                            .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                            .foregroundStyle(isSelected ? MelonTheme.titleInk : MelonTheme.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Text(thread.relativeTimeLabel)
+                            .font(.system(size: 10))
+                            .foregroundStyle(MelonTheme.mutedText)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(isSelected ? MelonTheme.activePill.opacity(0.7) : Color.clear)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Compact 3-Level Workspace Directory Tree
+
+    private var workspaceTreeSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("访问空间")
+                    .font(MelonTheme.eyebrowFont)
+                    .tracking(0.8)
+                    .foregroundStyle(MelonTheme.mutedText)
+                Spacer()
                 Button {
                     state.activeModal = .newNote
                 } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(MelonTheme.titleInk)
-                        )
+                    Image(systemName: "doc.badge.plus")
+                        .font(.system(size: 11))
+                        .foregroundStyle(MelonTheme.mutedText)
                 }
                 .buttonStyle(.plain)
-                .help("新建 BDM 文档 (⌘N)")
+                .help("新建文档 (⌘N)")
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 1)
+
+            if state.nodes.isEmpty {
+                Text("当前空间暂无文档")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(MelonTheme.mutedText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+            } else {
+                ForEach(state.nodes) { node in
+                    WorkspaceNodeRow(node: node, depth: 0, state: state)
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
     }
 
     // MARK: - Search Results
 
     private var searchResultsList: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("检索结果 (\(state.searchResults.count))")
-                        .font(MelonTheme.sidebarSectionFont)
-                        .foregroundStyle(MelonTheme.mutedText)
-                    Spacer()
-                }
-                .padding(.horizontal, 8)
-                .padding(.top, 4)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("检索结果 (\(state.searchResults.count))")
+                    .font(MelonTheme.eyebrowFont)
+                    .foregroundStyle(MelonTheme.mutedText)
+                    .padding(.horizontal, 6)
+                    .padding(.top, 2)
 
                 if state.searchResults.isEmpty {
                     Text("未找到匹配的文档或语义块")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(MelonTheme.mutedText)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
                 } else {
                     ForEach(state.searchResults) { match in
                         Button {
@@ -123,220 +331,76 @@ struct SidebarView: View {
                                 focusBlockID: match.blockID
                             )
                         } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 4) {
                                     Text(match.title)
-                                        .font(.system(size: 12.5, weight: .medium))
+                                        .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(MelonTheme.bodyCharcoal)
                                         .lineLimit(1)
                                     Spacer()
-                                    Text("<\(match.tag)>")
-                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(MelonTheme.tagSage)
+                                    Text(match.blockID)
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(MelonTheme.accentTeal)
                                 }
                                 Text(match.snippet)
-                                    .font(.system(size: 11.5))
+                                    .font(.system(size: 11))
                                     .foregroundStyle(MelonTheme.mutedText)
-                                    .lineLimit(2)
+                                    .lineLimit(1)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4.5)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(
-                                        state.selectedRelativePath == match.relativePath
-                                            ? MelonTheme.activePill
-                                            : Color.clear
-                                    )
+                                    .fill(MelonTheme.cardBg)
                             )
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
         }
     }
 
-    // MARK: - Section: 对话
+    // MARK: - Bottom Workspace Switcher (Snap AI circular monogram footer)
 
-    private var conversationsSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("对话")
-                    .font(MelonTheme.sidebarSectionFont)
-                    .foregroundStyle(MelonTheme.mutedText)
-                Spacer()
-                Button {
-                    state.startNewAgentThread()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(MelonTheme.mutedText)
-                        .frame(width: 20, height: 20)
-                }
-                .buttonStyle(.plain)
-                .help("新建 Agent 维护对话")
-            }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 2)
-
-            ForEach(state.agentThreads.prefix(4)) { thread in
-                let isSelected = state.isAgentPanelVisible && state.selectedThreadID == thread.id
-                Button {
-                    state.selectAgentThread(thread)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(MelonTheme.agentAccent)
-                            .frame(width: 16)
-                        Text(thread.title)
-                            .font(MelonTheme.sidebarItemFont)
-                            .foregroundStyle(MelonTheme.bodyCharcoal)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer(minLength: 4)
-                        Text(thread.relativeTimeLabel)
-                            .font(.system(size: 11))
-                            .foregroundStyle(MelonTheme.mutedText)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(isSelected ? MelonTheme.activePill : Color.clear)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    // MARK: - Section: 访问空间
-
-    private var workspaceTreeSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("访问空间")
-                    .font(MelonTheme.sidebarSectionFont)
-                    .foregroundStyle(MelonTheme.mutedText)
-                Spacer()
-                Button {
-                    state.openWorkspacePanel()
-                } label: {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(MelonTheme.mutedText)
-                }
-                .buttonStyle(.plain)
-                .help("打开其他本地知识库目录 (⌘O)")
-            }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 2)
-
-            // Active workspace header row
-            HStack(spacing: 7) {
-                Image(systemName: "folder.fill")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(MelonTheme.secondaryText)
-                Text(state.workspaceName)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(MelonTheme.bodyCharcoal)
-                    .lineLimit(1)
-                Spacer()
-                if state.totalPendingCount > 0 {
-                    Circle()
-                        .fill(MelonTheme.tagSage)
-                        .frame(width: 6, height: 6)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-
-            if state.nodes.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("当前空间暂无文档")
-                        .font(.system(size: 12))
-                        .foregroundStyle(MelonTheme.mutedText)
-                    Button("新建第一篇文档") {
-                        state.activeModal = .newNote
-                    }
-                    .buttonStyle(.link)
-                    .font(.system(size: 12))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-            } else {
-                ForEach(state.nodes) { node in
-                    WorkspaceNodeRow(node: node, depth: 0, state: state)
-                }
-            }
-        }
-    }
-
-    // MARK: - Section: 更多
-
-    private var moreSection: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("更多")
-                .font(MelonTheme.sidebarSectionFont)
-                .foregroundStyle(MelonTheme.mutedText)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 2)
-
-            sidebarActionRow(
-                icon: "link",
-                title: "MCP / CLI 接入",
-                badge: nil
-            ) {
-                state.activeModal = .mcpIntegration
-            }
-
-            sidebarActionRow(
-                icon: "clock.arrow.circlepath",
-                title: "变更历史",
-                badge: state.totalPendingCount > 0 ? "\(state.totalPendingCount)" : nil
-            ) {
-                state.activeModal = .changeHistory
-            }
-        }
-    }
-
-    private func sidebarActionRow(
-        icon: String,
-        title: String,
-        badge: String?,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
+    private var bottomWorkspaceSwitcher: some View {
+        Button {
+            state.openWorkspacePanel()
+        } label: {
             HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(MelonTheme.secondaryText)
-                    .frame(width: 16)
-                Text(title)
-                    .font(MelonTheme.sidebarItemFont)
-                    .foregroundStyle(MelonTheme.bodyCharcoal)
-                Spacer()
-                if let badge {
-                    Text(badge)
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(MelonTheme.tagSage)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            Capsule().fill(MelonTheme.tagSage.opacity(0.13))
-                        )
+                Text(String(state.workspaceName.prefix(1)).uppercased())
+                    .font(.system(size: 11.5, weight: .bold, design: .serif))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(MelonTheme.accentTeal))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(state.workspaceName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(MelonTheme.titleInk)
+                        .lineLimit(1)
+                    Text(state.totalPendingCount > 0 ? "\(state.totalPendingCount) 处待审阅" : "本地目录 · MCP 就绪")
+                        .font(.system(size: 10))
+                        .foregroundStyle(MelonTheme.mutedText)
+                        .lineLimit(1)
                 }
+
+                Spacer()
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(MelonTheme.mutedText)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help("切换本地知识库文件夹 (⌘O)")
     }
 }
 
@@ -345,9 +409,9 @@ private struct WorkspaceNodeRow: View {
     let depth: Int
     @ObservedObject var state: AppState
     @State private var isExpanded: Bool = true
-    @State private var isHovered: Bool = false
 
     private var isSelected: Bool {
+        guard state.mainPane == .document else { return false }
         if node.isMarkdown {
             return state.selectedRelativePath == node.relativePath
         }
@@ -366,41 +430,35 @@ private struct WorkspaceNodeRow: View {
 
     var body: some View {
         if node.isDirectory {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        isExpanded.toggle()
-                    }
+                    isExpanded.toggle()
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 8.5, weight: .semibold))
                             .foregroundStyle(MelonTheme.mutedText)
                             .frame(width: 10)
-                        Image(systemName: "folder")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(MelonTheme.secondaryText)
+                        Image(systemName: isExpanded ? "folder.fill" : "folder")
+                            .font(.system(size: 11))
+                            .foregroundStyle(MelonTheme.spineAmber)
                         Text(node.name)
-                            .font(MelonTheme.sidebarItemFont)
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(MelonTheme.bodyCharcoal)
                             .lineLimit(1)
-                        Spacer()
+                        Spacer(minLength: 4)
                         if node.pendingDiffCount > 0 {
                             Circle()
-                                .fill(MelonTheme.tagSage)
-                                .frame(width: 6, height: 6)
+                                .fill(MelonTheme.accentTeal)
+                                .frame(width: 5, height: 5)
                         }
                     }
-                    .padding(.leading, CGFloat(8 + depth * 14))
-                    .padding(.trailing, 8)
-                    .padding(.vertical, 5.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(isHovered ? MelonTheme.hoverPill : Color.clear)
-                    )
+                    .padding(.leading, CGFloat(4 + depth * 12))
+                    .padding(.trailing, 6)
+                    .padding(.vertical, 3.5)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .onHover { isHovered = $0 }
 
                 if isExpanded, let children = node.children {
                     ForEach(children) { child in
@@ -412,40 +470,39 @@ private struct WorkspaceNodeRow: View {
             Button {
                 state.selectNode(node)
             } label: {
-                HStack(spacing: 7) {
+                HStack(spacing: 5.5) {
                     Image(systemName: node.isMarkdown ? "doc.text" : iconForAttachment(node.name))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(isSelected ? MelonTheme.titleInk : MelonTheme.secondaryText)
-                        .frame(width: 15)
+                        .font(.system(size: 11))
+                        .foregroundStyle(isSelected ? MelonTheme.accentTeal : MelonTheme.mutedText)
+                        .frame(width: 12)
                     Text(displayTitle)
-                        .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                         .foregroundStyle(isSelected ? MelonTheme.titleInk : MelonTheme.bodyCharcoal)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 4)
                     if node.pendingDiffCount > 0 {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(MelonTheme.tagSage)
-                                .frame(width: 6, height: 6)
-                        }
-                        .help("\(node.pendingDiffCount) 处待审阅变更")
+                        Circle()
+                            .fill(MelonTheme.accentTeal)
+                            .frame(width: 5, height: 5)
+                            .help("\(node.pendingDiffCount) 处待审阅变更")
+                    }
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(MelonTheme.accentTeal)
+                            .frame(width: 2.5, height: 12)
                     }
                 }
-                .padding(.leading, CGFloat(10 + depth * 14))
-                .padding(.trailing, 8)
-                .padding(.vertical, 6)
+                .padding(.leading, CGFloat(12 + depth * 12))
+                .padding(.trailing, 6)
+                .padding(.vertical, 3.5)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(
-                            isSelected
-                                ? MelonTheme.activePill
-                                : (isHovered ? MelonTheme.hoverPill : Color.clear)
-                        )
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isSelected ? MelonTheme.activePill : Color.clear)
                 )
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .onHover { isHovered = $0 }
         }
     }
 

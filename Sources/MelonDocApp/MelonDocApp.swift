@@ -12,13 +12,18 @@ struct MelonDocRootView: View {
                     Divider().overlay(MelonTheme.hairline)
                 }
 
-                BDMCanvasView(state: state)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if state.mainPane == .chat {
+                    MainChatView(state: state)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    BDMCanvasView(state: state)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if state.isAgentPanelVisible {
-                    Divider().overlay(MelonTheme.hairline)
-                    AgentPanelView(state: state)
-                        .transition(.move(edge: .trailing))
+                    if state.isAgentPanelVisible {
+                        Divider().overlay(MelonTheme.hairline)
+                        AgentPanelView(state: state)
+                            .transition(.move(edge: .trailing))
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -105,12 +110,35 @@ struct MelonDocApp: App {
             }
 
             CommandMenu("知识库") {
+                Button("AI 对话入口") {
+                    state.showChatPane()
+                }
+                .keyboardShortcut("0", modifiers: .command)
+
+                Button(state.isSidebarVisible ? "收起左侧边栏" : "展开左侧边栏") {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        state.isSidebarVisible.toggle()
+                    }
+                }
+                .keyboardShortcut("\\", modifiers: .command)
+
+                Button("切换左侧边栏（备用快捷键）") {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        state.isSidebarVisible.toggle()
+                    }
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+
+                Divider()
+
                 Button("阅读模式（默认）") {
+                    state.openCurrentOrFirstDocument()
                     state.setCanvasMode(.reader)
                 }
                 .keyboardShortcut("1", modifiers: .command)
 
                 Button("BDM 块级编辑模式") {
+                    state.openCurrentOrFirstDocument()
                     state.setCanvasMode(.bdmEdit)
                 }
                 .keyboardShortcut("2", modifiers: .command)
