@@ -13,36 +13,47 @@ public struct WorkspaceFileEvent: Sendable, Equatable {
     }
 }
 
-/// Watches a local workspace directory recursively using macOS FSEvents,
-/// automatically filtering out `.git/`, `.melon-doc/`, and hidden files.
+/// Watches a local workspace directory recursively using macOS FSEvents.
+///
+/// Design guarantees:
+/// - Strictly ignores `.git`, `.melon-doc`, hidden files/folders, SQLite WAL/SHM files, and atomic `.tmp.` files.
+/// - Coalesces and debounces rapid bursts off the main thread on a dedicated serial utility queue.
+/// - Never holds a lock across `FSEventStreamStop`/`Invalidate`/`Release` or handler callbacks (deadlock-free).
 public final class DirectoryWatcher: @unchecked Sendable {
     public let rootURL: URL
     public let latency: CFTimeInterval
 
     private let queue = DispatchQueue(label: "cn.melonkid.melondoc.directorywatcher", qos: .utility)
-    private let lock = NSLock()
+    private let stateLock = NSLock()
     private var streamRef: FSEventStreamRef?
     private var handler: (@Sendable (WorkspaceFileEvent) -> Void)?
     private let standardizedRootPath: String
+    private let rawRootPath: String
+
+    // Accessed exclusively on `queue`
+    private var pendingPaths: Set<String> = []
+    private var debounceWorkItem: DispatchWorkItem?
 
     public init(rootURL: URL, latency: CFTimeInterval = 0.25) {
-        let resolved = rootURL.resolvingSymlinksInPath().standardizedFileURL
+        let standardized = rootURL.standardizedFileURL
+        let resolved = standardized.resolvingSymlinksInPath().standardizedFileURL
         self.rootURL = resolved
         self.standardizedRootPath = resolved.path.hasSuffix("/") ? resolved.path : resolved.path + "/"
-        self.latency = latency
+        self.rawRootPath = standardized.path.hasSuffix("/") ? standardized.path : standardized.path + "/"
+        self.latency = max(0.05, latency)
     }
 
     deinit {
         stop()
     }
 
-    /// Starts watching the directory tree and invokes `handler` on file-system changes.
+    /// Starts watching the directory tree and invokes `handler` on debounced file-system changes.
     public func start(handler: @escaping @Sendable (WorkspaceFileEvent) -> Void) {
-        lock.lock()
-        defer { lock.unlock() }
+        stop()
 
-        stopLocked()
+        stateLock.lock()
         self.handler = handler
+        stateLock.unlock()
 
         var context = FSEventStreamContext(
             version: 0,
@@ -64,14 +75,13 @@ public final class DirectoryWatcher: @unchecked Sendable {
                     rawPaths.append(cfStr as String)
                 }
             }
-            watcher.handleRawPaths(rawPaths)
+            watcher.handleRawPathsOnQueue(rawPaths)
         }
 
         let pathsToWatch = [rootURL.path] as CFArray
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagUseCFTypes
             | kFSEventStreamCreateFlagFileEvents
-            | kFSEventStreamCreateFlagNoDefer
         )
 
         guard let stream = FSEventStreamCreate(
@@ -88,53 +98,98 @@ public final class DirectoryWatcher: @unchecked Sendable {
 
         FSEventStreamSetDispatchQueue(stream, queue)
         FSEventStreamStart(stream)
+
+        stateLock.lock()
         self.streamRef = stream
+        stateLock.unlock()
     }
 
-    /// Stops watching and releases the underlying FSEventStream.
+    /// Stops watching and releases the underlying FSEventStream safely without lock inversion.
     public func stop() {
-        lock.lock()
-        defer { lock.unlock() }
-        stopLocked()
-    }
+        stateLock.lock()
+        let streamToStop = streamRef
+        streamRef = nil
+        handler = nil
+        stateLock.unlock()
 
-    private func stopLocked() {
-        if let stream = streamRef {
+        // Release FSEventStream OUTSIDE stateLock to prevent AB-BA deadlock with callbacks on `queue`.
+        if let stream = streamToStop {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
-            streamRef = nil
         }
-        handler = nil
+
+        queue.async { [weak self] in
+            self?.debounceWorkItem?.cancel()
+            self?.debounceWorkItem = nil
+            self?.pendingPaths.removeAll()
+        }
     }
 
-    private func handleRawPaths(_ rawPaths: [String]) {
-        var filtered: [String] = []
-        var seen = Set<String>()
-
-        for raw in rawPaths {
-            let resolved = URL(fileURLWithPath: raw).resolvingSymlinksInPath().standardizedFileURL.path
-            guard resolved.hasPrefix(standardizedRootPath) else { continue }
-            let rel = String(resolved.dropFirst(standardizedRootPath.count))
-            guard !rel.isEmpty else { continue }
-
-            // Ignore hidden files/folders, .git, .melon-doc, and temp atomic rename files
-            let components = rel.split(separator: "/")
-            if components.contains(where: { $0.hasPrefix(".") }) {
-                continue
-            }
-
-            if seen.insert(rel).inserted {
-                filtered.append(rel)
-            }
+    /// Extracts a clean relative path if it is a user-visible non-ignored file inside `rootURL`.
+    internal func filterRelativePath(_ rawPath: String) -> String? {
+        let rel: String
+        if rawPath.hasPrefix(standardizedRootPath) {
+            rel = String(rawPath.dropFirst(standardizedRootPath.count))
+        } else if rawPath.hasPrefix(rawRootPath) {
+            rel = String(rawPath.dropFirst(rawRootPath.count))
+        } else {
+            let resolved = URL(fileURLWithPath: rawPath).resolvingSymlinksInPath().standardizedFileURL.path
+            guard resolved.hasPrefix(standardizedRootPath) else { return nil }
+            rel = String(resolved.dropFirst(standardizedRootPath.count))
         }
 
-        guard !filtered.isEmpty else { return }
+        guard !rel.isEmpty else { return nil }
 
-        lock.lock()
+        let components = rel.split(separator: "/")
+        // Ignore hidden files/folders (including .git, .melon-doc, .DS_Store, .<file>.tmp.<uuid>)
+        if components.contains(where: { $0.hasPrefix(".") }) {
+            return nil
+        }
+
+        // Defense-in-depth: ignore SQLite artifacts and temp files anywhere
+        let lower = rel.lowercased()
+        if lower.hasSuffix(".sqlite")
+            || lower.hasSuffix(".sqlite-wal")
+            || lower.hasSuffix(".sqlite-shm")
+            || lower.contains(".tmp.")
+        {
+            return nil
+        }
+
+        return rel
+    }
+
+    // Runs exclusively on `queue`
+    private func handleRawPathsOnQueue(_ rawPaths: [String]) {
+        var addedAny = false
+        for raw in rawPaths {
+            if let rel = filterRelativePath(raw) {
+                pendingPaths.insert(rel)
+                addedAny = true
+            }
+        }
+        guard addedAny else { return }
+
+        debounceWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.flushPendingOnQueue()
+        }
+        debounceWorkItem = work
+        queue.asyncAfter(deadline: .now() + latency, execute: work)
+    }
+
+    // Runs exclusively on `queue`
+    private func flushPendingOnQueue() {
+        debounceWorkItem = nil
+        guard !pendingPaths.isEmpty else { return }
+        let paths = pendingPaths.sorted()
+        pendingPaths.removeAll()
+
+        stateLock.lock()
         let currentHandler = handler
-        lock.unlock()
+        stateLock.unlock()
 
-        currentHandler?(WorkspaceFileEvent(relativePaths: filtered))
+        currentHandler?(WorkspaceFileEvent(relativePaths: paths))
     }
 }

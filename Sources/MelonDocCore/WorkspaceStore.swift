@@ -125,7 +125,13 @@ public final class WorkspaceStore: @unchecked Sendable {
 
     /// Recursively scans the workspace into a tree of folders and `.md` files (optionally including attachments).
     public func scanTree(includeAttachments: Bool = false) throws -> [WorkspaceNode] {
-        try buildNodes(in: rootURL, relativePrefix: "", includeAttachments: includeAttachments)
+        var visitedDirs: Set<String> = [rootURL.path]
+        return try buildNodes(
+            in: rootURL,
+            relativePrefix: "",
+            includeAttachments: includeAttachments,
+            visitedDirs: &visitedDirs
+        )
     }
 
     /// Lists all `.md` documents in the workspace with optional subdirectory prefix and `<meta> tags` filtering.
@@ -506,16 +512,22 @@ public final class WorkspaceStore: @unchecked Sendable {
 
     private func collectMarkdownRelativePaths() throws -> [String] {
         var result: [String] = []
-        try collectMarkdownPaths(in: rootURL, relativePrefix: "", into: &result)
+        var visitedDirs: Set<String> = [rootURL.path]
+        try collectMarkdownPaths(in: rootURL, relativePrefix: "", visitedDirs: &visitedDirs, into: &result)
         return result.sorted()
     }
 
-    private func collectMarkdownPaths(in directory: URL, relativePrefix: String, into result: inout [String]) throws {
+    private func collectMarkdownPaths(
+        in directory: URL,
+        relativePrefix: String,
+        visitedDirs: inout Set<String>,
+        into result: inout [String]
+    ) throws {
         let items: [URL]
         do {
             items = try fileManager.contentsOfDirectory(
                 at: directory,
-                includingPropertiesForKeys: [.isDirectoryKey, .isHiddenKey],
+                includingPropertiesForKeys: [.isDirectoryKey, .isHiddenKey, .isSymbolicLinkKey],
                 options: [.skipsHiddenFiles]
             )
         } catch {
@@ -524,15 +536,20 @@ public final class WorkspaceStore: @unchecked Sendable {
 
         for item in items {
             let name = item.lastPathComponent
-            if name.hasPrefix(".") || name == ".git" || name == ".melon-doc" {
+            if name.hasPrefix(".") || name == ".git" || name == ".melon-doc" || name == "node_modules" {
                 continue
             }
-            let values = try? item.resourceValues(forKeys: [.isDirectoryKey])
+            let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true {
+                continue
+            }
             let isDir = values?.isDirectory ?? false
             let relPath = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
 
             if isDir {
-                try collectMarkdownPaths(in: item, relativePrefix: relPath, into: &result)
+                let canonical = item.resolvingSymlinksInPath().standardizedFileURL.path
+                guard visitedDirs.insert(canonical).inserted else { continue }
+                try collectMarkdownPaths(in: item, relativePrefix: relPath, visitedDirs: &visitedDirs, into: &result)
             } else if name.lowercased().hasSuffix(".md") {
                 result.append(relPath)
             }
@@ -542,13 +559,14 @@ public final class WorkspaceStore: @unchecked Sendable {
     private func buildNodes(
         in directory: URL,
         relativePrefix: String,
-        includeAttachments: Bool
+        includeAttachments: Bool,
+        visitedDirs: inout Set<String>
     ) throws -> [WorkspaceNode] {
         let items: [URL]
         do {
             items = try fileManager.contentsOfDirectory(
                 at: directory,
-                includingPropertiesForKeys: [.isDirectoryKey, .isHiddenKey],
+                includingPropertiesForKeys: [.isDirectoryKey, .isHiddenKey, .isSymbolicLinkKey],
                 options: [.skipsHiddenFiles]
             )
         } catch {
@@ -560,18 +578,24 @@ public final class WorkspaceStore: @unchecked Sendable {
 
         for item in items {
             let name = item.lastPathComponent
-            if name.hasPrefix(".") || name == ".git" || name == ".melon-doc" {
+            if name.hasPrefix(".") || name == ".git" || name == ".melon-doc" || name == "node_modules" {
                 continue
             }
-            let values = try? item.resourceValues(forKeys: [.isDirectoryKey])
+            let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true {
+                continue
+            }
             let isDir = values?.isDirectory ?? false
             let relPath = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
 
             if isDir {
+                let canonical = item.resolvingSymlinksInPath().standardizedFileURL.path
+                guard visitedDirs.insert(canonical).inserted else { continue }
                 let children = try buildNodes(
                     in: item,
                     relativePrefix: relPath,
-                    includeAttachments: includeAttachments
+                    includeAttachments: includeAttachments,
+                    visitedDirs: &visitedDirs
                 )
                 let folderPending = children.reduce(0) { $0 + $1.pendingDiffCount }
                 folders.append(WorkspaceNode(

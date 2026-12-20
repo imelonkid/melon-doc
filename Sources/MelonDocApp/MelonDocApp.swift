@@ -105,7 +105,17 @@ struct MelonDocApp: App {
             }
 
             CommandMenu("知识库") {
-                Button(state.isSourceMode ? "返回块级阅读画布" : "切换 BDM 源码模式") {
+                Button("阅读模式（默认）") {
+                    state.setCanvasMode(.reader)
+                }
+                .keyboardShortcut("1", modifiers: .command)
+
+                Button("BDM 块级编辑模式") {
+                    state.setCanvasMode(.bdmEdit)
+                }
+                .keyboardShortcut("2", modifiers: .command)
+
+                Button(state.isSourceMode ? "返回阅读模式" : "切换 BDM 源码模式") {
                     state.toggleSourceMode()
                 }
                 .keyboardShortcut("e", modifiers: .command)

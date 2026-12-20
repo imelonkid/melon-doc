@@ -154,8 +154,10 @@ public final class SearchIndex: @unchecked Sendable {
             }
             self.db = handle
 
+            sqlite3_busy_timeout(handle, 5000)
             try execLocked("PRAGMA journal_mode=WAL;", db: handle)
             try execLocked("PRAGMA synchronous=NORMAL;", db: handle)
+            try execLocked("PRAGMA temp_store=MEMORY;", db: handle)
             try execLocked(
                 """
                 CREATE VIRTUAL TABLE IF NOT EXISTS blocks_fts USING fts5(

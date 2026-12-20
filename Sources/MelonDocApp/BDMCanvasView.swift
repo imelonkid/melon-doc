@@ -3,7 +3,6 @@ import SwiftUI
 
 struct BDMCanvasView: View {
     @ObservedObject var state: AppState
-    @State private var scrollTargetBlockID: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,7 +22,7 @@ struct BDMCanvasView: View {
         .background(MelonTheme.paperBg)
     }
 
-    // MARK: - Top Breadcrumb Bar
+    // MARK: - Top Breadcrumb Bar + Mode Switcher
 
     private var topBreadcrumbBar: some View {
         HStack(spacing: 10) {
@@ -79,8 +78,7 @@ struct BDMCanvasView: View {
                 Menu {
                     Button("跳至第一处待审阅") {
                         if let first = state.currentReviewState?.pendingEntries.first {
-                            scrollTargetBlockID = first.blockID
-                            state.activeSectionBlockID = first.blockID
+                            state.scrollToBlock(first.blockID)
                         }
                     }
                     Divider()
@@ -108,6 +106,11 @@ struct BDMCanvasView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+            }
+
+            // Segmented mode switcher: 阅读（默认） | BDM 编辑 | 源码
+            if state.currentDocument != nil && state.selectedAttachmentURL == nil {
+                modeSwitcherControl
             }
 
             // Toggle sidebar
@@ -144,23 +147,24 @@ struct BDMCanvasView: View {
 
             // More menu
             Menu {
-                Button(state.isSourceMode ? "返回块级阅读视图 (⌘E)" : "切换源码模式 (⌘E)") {
-                    state.toggleSourceMode()
-                }
+                Button("阅读模式 (⌘1)") { state.setCanvasMode(.reader) }
+                Button("BDM 块级编辑模式 (⌘2)") { state.setCanvasMode(.bdmEdit) }
+                Button("源码模式 (⌘E)") { state.setCanvasMode(.source) }
+                Divider()
                 Button("模拟 Agent 更新 <decision> 块") {
                     state.simulateAgentUpdateDecision()
                 }
-                Divider()
                 if state.currentPendingCount > 0 {
+                    Divider()
                     Button("全部接受待审阅变更") {
                         state.acceptAllPending()
                     }
                     Button("全部还原待审阅变更") {
                         state.revertAllPending()
                     }
-                    Divider()
                 }
-                Button("新建 BDM 文档 (⌘N)") {
+                Divider()
+                Button("新建文档 (⌘N)") {
                     state.activeModal = .newNote
                 }
                 Button("在 Finder 中显示") {
@@ -180,6 +184,34 @@ struct BDMCanvasView: View {
         .background(MelonTheme.paperBg)
     }
 
+    private var modeSwitcherControl: some View {
+        HStack(spacing: 2) {
+            ForEach(CanvasMode.allCases) { mode in
+                let isSelected = state.canvasMode == mode
+                Button {
+                    state.setCanvasMode(mode)
+                } label: {
+                    Text(mode.rawValue)
+                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? MelonTheme.titleInk : MelonTheme.mutedText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(isSelected ? Color.white : Color.clear)
+                                .shadow(color: isSelected ? Color.black.opacity(0.05) : .clear, radius: 1, y: 0.5)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2.5)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(MelonTheme.activePill.opacity(0.85))
+        )
+    }
+
     // MARK: - Main Warm Paper Document Canvas
 
     private func documentCanvas(doc: BDMDocument) -> some View {
@@ -188,38 +220,48 @@ struct BDMCanvasView: View {
         return ZStack(alignment: .trailing) {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: state.isReaderMode ? 22 : 24) {
                         // Document Title
                         Text(doc.title)
                             .font(MelonTheme.titleFont)
                             .foregroundStyle(MelonTheme.titleInk)
                             .textSelection(.enabled)
-                            .padding(.bottom, 4)
+                            .padding(.bottom, state.isReaderMode ? 0 : 4)
 
-                        // Zero-indentation flush-left BDM & Markdown blocks
-                        ForEach(entries) { entry in
-                            BDMBlockView(
-                                entry: entry,
-                                isEditing: state.editingBlockID == entry.blockID,
-                                onBeginEdit: {
-                                    guard entry.status != .deleted else { return }
-                                    state.editingBlockID = entry.blockID
-                                    state.activeSectionBlockID = entry.blockID
-                                },
-                                onCommitEdit: { newContent in
-                                    state.saveEditedBlock(blockID: entry.blockID, newContent: newContent)
-                                },
-                                onCancelEdit: {
-                                    state.editingBlockID = nil
-                                },
-                                onAccept: {
-                                    state.acceptBlock(entry.blockID)
-                                },
-                                onRevert: {
-                                    state.revertBlock(entry.blockID)
-                                }
-                            )
-                            .id(entry.blockID)
+                        if state.isReaderMode {
+                            ForEach(entries) { entry in
+                                ReaderBlockView(
+                                    entry: entry,
+                                    onAccept: { state.acceptBlock(entry.blockID) },
+                                    onRevert: { state.revertBlock(entry.blockID) }
+                                )
+                                .id(entry.blockID)
+                            }
+                        } else {
+                            ForEach(entries) { entry in
+                                BDMEditBlockView(
+                                    entry: entry,
+                                    isEditing: state.editingBlockID == entry.blockID,
+                                    onBeginEdit: {
+                                        guard entry.status != .deleted else { return }
+                                        state.editingBlockID = entry.blockID
+                                        state.activeSectionBlockID = entry.blockID
+                                    },
+                                    onCommitEdit: { newContent in
+                                        state.saveEditedBlock(blockID: entry.blockID, newContent: newContent)
+                                    },
+                                    onCancelEdit: {
+                                        state.editingBlockID = nil
+                                    },
+                                    onAccept: {
+                                        state.acceptBlock(entry.blockID)
+                                    },
+                                    onRevert: {
+                                        state.revertBlock(entry.blockID)
+                                    }
+                                )
+                                .id(entry.blockID)
+                            }
                         }
                     }
                     .frame(maxWidth: 740, alignment: .leading)
@@ -228,19 +270,9 @@ struct BDMCanvasView: View {
                     .padding(.bottom, 80)
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
-                .onChange(of: scrollTargetBlockID) { _, target in
-                    guard let target else { return }
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(target, anchor: .top)
-                    }
-                    scrollTargetBlockID = nil
-                }
-                .onChange(of: state.activeSectionBlockID) { _, target in
-                    if let target, state.editingBlockID == nil {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            proxy.scrollTo(target, anchor: .top)
-                        }
-                    }
+                .onChange(of: state.explicitScrollTarget?.id) { _, _ in
+                    guard let target = state.explicitScrollTarget?.blockID else { return }
+                    proxy.scrollTo(target, anchor: .top)
                 }
             }
 
@@ -258,8 +290,7 @@ struct BDMCanvasView: View {
                 let isActive = state.activeSectionBlockID == entry.blockID
                 let hasDiff = entry.hasChanges
                 Button {
-                    state.activeSectionBlockID = entry.blockID
-                    scrollTargetBlockID = entry.blockID
+                    state.scrollToBlock(entry.blockID)
                 } label: {
                     Circle()
                         .fill(
@@ -272,7 +303,7 @@ struct BDMCanvasView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("<\(entry.tag)> · \(entry.kind.displayName)")
+                .help(state.isReaderMode ? entry.kind.displayName : "<\(entry.tag)> · \(entry.kind.displayName)")
             }
         }
         .padding(.vertical, 10)
@@ -291,8 +322,8 @@ struct BDMCanvasView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(MelonTheme.mutedText)
                 Spacer()
-                Button("完成并返回画布 (⌘E)") {
-                    state.toggleSourceMode()
+                Button("返回阅读模式 (⌘E)") {
+                    state.setCanvasMode(.reader)
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 12, weight: .medium))
@@ -351,10 +382,10 @@ struct BDMCanvasView: View {
             Image(systemName: "doc.text.magnifyingglass")
                 .font(.system(size: 36, weight: .light))
                 .foregroundStyle(MelonTheme.mutedText)
-            Text("选择或新建一篇 BDM 文档")
+            Text("选择或新建一篇知识库文档")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(MelonTheme.bodyCharcoal)
-            Text("本地 Markdown 目录即唯一事实源，支持 AI Agent 块级原子更新与人工审阅。")
+            Text("本地 Markdown 目录即唯一事实源，默认纯净阅读体验，支持 AI Agent 块级更新与人工审阅。")
                 .font(.system(size: 13))
                 .foregroundStyle(MelonTheme.mutedText)
             HStack(spacing: 10) {
@@ -374,9 +405,380 @@ struct BDMCanvasView: View {
     }
 }
 
-// MARK: - Single BDM / Markdown Block View
+// MARK: - 1. Clean Editorial Reader Block View (Default Mode — Zero Raw BDM Tags)
 
-private struct BDMBlockView: View {
+private struct ReaderBlockView: View {
+    let entry: BlockDiffEntry
+    let onAccept: () -> Void
+    let onRevert: () -> Void
+
+    @State private var showBaselineComparison: Bool = false
+
+    private var displayBlock: BDMBlock? {
+        entry.currentBlock ?? entry.baselineBlock
+    }
+
+    var body: some View {
+        if let block = displayBlock {
+            VStack(alignment: .leading, spacing: 8) {
+                if entry.hasChanges {
+                    HStack(spacing: 8) {
+                        Text(entry.kind.displayName)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.tagSage)
+                        Spacer()
+                        DiffActionControlsView(
+                            entry: entry,
+                            showBaselineComparison: $showBaselineComparison,
+                            onAccept: onAccept,
+                            onRevert: onRevert
+                        )
+                    }
+                }
+
+                readerBodyWithDiffWrapper(block: block)
+
+                if entry.status == .modified && showBaselineComparison, let base = entry.baselineBlock {
+                    BaselineComparisonDrawer(baselineContent: base.content)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func readerBodyWithDiffWrapper(block: BDMBlock) -> some View {
+        if entry.hasChanges {
+            let accentColor = entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.tagSage
+            let tintColor = entry.status == .deleted ? MelonTheme.deletedTintBg : MelonTheme.diffTintBg
+
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(accentColor)
+                    .frame(width: 3)
+                readerSemanticContent(for: block)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(entry.status == .deleted ? 0.65 : 1.0)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(tintColor)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        } else {
+            readerSemanticContent(for: block)
+        }
+    }
+
+    @ViewBuilder
+    private func readerSemanticContent(for block: BDMBlock) -> some View {
+        switch block.kind {
+        case .meta:
+            readerMetaBar(block: block)
+
+        case .summary:
+            VStack(alignment: .leading, spacing: 14) {
+                Text(inlineAttributed(block.content))
+                    .font(.system(size: 15.5, weight: .regular))
+                    .foregroundStyle(Color(hex: 0x3A3A37))
+                    .lineSpacing(6.5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                Divider().overlay(MelonTheme.hairline.opacity(0.8))
+            }
+
+        case .discipline:
+            HStack(alignment: .top, spacing: 0) {
+                Rectangle()
+                    .fill(MelonTheme.keyAmber.opacity(0.75))
+                    .frame(width: 3)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("核心纪律")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(MelonTheme.keyAmber)
+                    Text(inlineAttributed(block.content))
+                        .font(MelonTheme.bodyFont)
+                        .foregroundStyle(MelonTheme.bodyCharcoal)
+                        .lineSpacing(5.5)
+                        .textSelection(.enabled)
+                }
+                .padding(.horizontal, 15)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(MelonTheme.disciplineBg)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+        case .decision:
+            readerDecisionCard(block: block)
+
+        case .specs, .io:
+            readerSpecSection(block: block)
+
+        case .pitfalls, .sources, .openQuestions, .log, .custom:
+            readerTitledSection(block: block)
+
+        case .markdown:
+            MarkdownBlockContentView(markdown: block.content)
+        }
+    }
+
+    /// Subtle metadata chip/pill row for `<meta>` (no raw tags)
+    private func readerMetaBar(block: BDMBlock) -> some View {
+        let map = Dictionary(uniqueKeysWithValues: block.keyValues.map { ($0.key.lowercased(), $0.value) })
+        let status = map["status"] ?? map["状态"]
+        let owner = map["owner"] ?? map["负责人"]
+        let updated = map["updated"] ?? map["更新日期"] ?? map["更新时间"]
+        let rawTags = map["tags"] ?? map["标签"] ?? ""
+        let tags = rawTags
+            .components(separatedBy: CharacterSet(charactersIn: ",，"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        let knownKeys: Set<String> = ["title", "标题", "status", "状态", "owner", "负责人", "updated", "更新日期", "更新时间", "tags", "标签"]
+        let extraPairs = block.keyValues.filter { !knownKeys.contains($0.key.lowercased()) }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                if let status, !status.isEmpty {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(MelonTheme.tagSage)
+                            .frame(width: 6, height: 6)
+                        Text(status)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(MelonTheme.tagSage)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule().fill(MelonTheme.tagSage.opacity(0.11))
+                    )
+                }
+
+                if let owner, !owner.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "person")
+                            .font(.system(size: 10.5))
+                        Text(owner)
+                            .font(.system(size: 12))
+                    }
+                    .foregroundStyle(MelonTheme.mutedText)
+                }
+
+                if let updated, !updated.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "calendar")
+                            .font(.system(size: 10.5))
+                        Text(updated)
+                            .font(.system(size: 12))
+                    }
+                    .foregroundStyle(MelonTheme.mutedText)
+                }
+
+                if !tags.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(tags, id: \.self) { tag in
+                            Text("#\(tag)")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(MelonTheme.secondaryText)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(MelonTheme.disciplineBg)
+                                )
+                        }
+                    }
+                }
+            }
+
+            if !extraPairs.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(extraPairs) { kv in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(kv.key)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(MelonTheme.mutedText)
+                                .frame(width: 88, alignment: .leading)
+                            Text(kv.value)
+                                .font(.system(size: 13))
+                                .foregroundStyle(MelonTheme.bodyCharcoal)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.bottom, 2)
+    }
+
+    /// Clean structured editorial card for `<decision>` (no raw tags)
+    private func readerDecisionCard(block: BDMBlock) -> some View {
+        let titleKV = block.keyValues.first(where: {
+            let k = $0.key.lowercased()
+            return k == "标题" || k == "title"
+        })
+        let otherKVs = block.keyValues.filter { $0.id != titleKV?.id }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("决策")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(MelonTheme.tagSage)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(MelonTheme.tagSage.opacity(0.11))
+                    )
+                if let titleKV {
+                    Text(titleKV.value)
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .foregroundStyle(MelonTheme.titleInk)
+                        .textSelection(.enabled)
+                }
+            }
+
+            if !otherKVs.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(otherKVs) { kv in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(kv.key)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(MelonTheme.mutedText)
+                                .frame(width: 72, alignment: .leading)
+                            Text(inlineAttributed(kv.value))
+                                .font(MelonTheme.bodyFont)
+                                .foregroundStyle(MelonTheme.bodyCharcoal)
+                                .lineSpacing(5)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            } else if titleKV == nil {
+                Text(inlineAttributed(block.content))
+                    .font(MelonTheme.bodyFont)
+                    .foregroundStyle(MelonTheme.bodyCharcoal)
+                    .lineSpacing(5.5)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.white.opacity(0.72))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(MelonTheme.hairline, lineWidth: 1)
+                )
+        )
+    }
+
+    /// Quiet borderless 2-column specification section for `<specs>` and `<io>`
+    private func readerSpecSection(block: BDMBlock) -> some View {
+        let title = block.kind == .specs ? "规格参数" : "输入输出"
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(MelonTheme.titleInk)
+
+            if !block.keyValues.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(block.keyValues.enumerated()), id: \.element.id) { idx, kv in
+                        HStack(alignment: .firstTextBaseline, spacing: 14) {
+                            Text(kv.key)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(MelonTheme.secondaryText)
+                                .frame(width: 148, alignment: .leading)
+                                .textSelection(.enabled)
+                            Text(inlineAttributed(kv.value))
+                                .font(MelonTheme.bodyFont)
+                                .foregroundStyle(MelonTheme.bodyCharcoal)
+                                .lineSpacing(4.5)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.vertical, 8)
+                        if idx < block.keyValues.count - 1 {
+                            Divider().overlay(MelonTheme.hairline.opacity(0.75))
+                        }
+                    }
+                }
+            } else {
+                Text(inlineAttributed(block.content))
+                    .font(MelonTheme.bodyFont)
+                    .foregroundStyle(MelonTheme.bodyCharcoal)
+                    .lineSpacing(5.5)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    /// Clean section heading + readable items for `<pitfalls>`, `<sources>`, `<open_questions>`, `<log>`, `<custom>`
+    private func readerTitledSection(block: BDMBlock) -> some View {
+        let heading: String = {
+            switch block.kind {
+            case .pitfalls: return "避坑清单"
+            case .sources: return "参考来源"
+            case .openQuestions: return "待决问题"
+            case .log: return "变更日志"
+            default: return block.tag.replacingOccurrences(of: "_", with: " ").capitalized
+            }
+        }()
+
+        let lines = block.content
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(heading)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(MelonTheme.titleInk)
+
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("•")
+                                .font(MelonTheme.bodyFont)
+                                .foregroundStyle(MelonTheme.mutedText)
+                            Text(inlineAttributed(String(trimmed.dropFirst(2))))
+                                .font(MelonTheme.bodyFont)
+                                .foregroundStyle(MelonTheme.bodyCharcoal)
+                                .lineSpacing(5)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                    } else {
+                        Text(inlineAttributed(trimmed))
+                            .font(MelonTheme.bodyFont)
+                            .foregroundStyle(MelonTheme.bodyCharcoal)
+                            .lineSpacing(5.5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+}
+
+// MARK: - 2. BDM Structured Edit Block View (BDM 编辑 Mode)
+
+private struct BDMEditBlockView: View {
     let entry: BlockDiffEntry
     let isEditing: Bool
     let onBeginEdit: () -> Void
@@ -386,7 +788,6 @@ private struct BDMBlockView: View {
     let onRevert: () -> Void
 
     @State private var draftContent: String = ""
-    @State private var isHovering: Bool = false
     @State private var showBaselineComparison: Bool = false
 
     private var displayBlock: BDMBlock? {
@@ -394,45 +795,45 @@ private struct BDMBlockView: View {
     }
 
     var body: some View {
-        guard let block = displayBlock else {
-            return AnyView(EmptyView())
-        }
-
-        return AnyView(
+        if let block = displayBlock {
             VStack(alignment: .leading, spacing: 7) {
-                // Header row: opening `<tag>` (for BDM blocks) + inline Diff review controls
-                if block.isBDM || entry.hasChanges {
-                    HStack(alignment: .center, spacing: 8) {
-                        if block.isBDM {
-                            Text(block.openingTag)
-                                .font(MelonTheme.monoTagFont)
-                                .foregroundStyle(entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.tagSage)
-                        } else if entry.hasChanges {
-                            Text("<markdown>")
-                                .font(MelonTheme.monoTagFont)
+                // Header row: opening `<tag>` + Diff controls or Edit button
+                HStack(alignment: .center, spacing: 8) {
+                    if block.isBDM {
+                        Text(block.openingTag)
+                            .font(MelonTheme.monoTagFont)
+                            .foregroundStyle(entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.tagSage)
+                    } else {
+                        Text("<markdown>")
+                            .font(MelonTheme.monoTagFont)
+                            .foregroundStyle(MelonTheme.mutedText)
+                    }
+
+                    Spacer()
+
+                    if entry.hasChanges {
+                        DiffActionControlsView(
+                            entry: entry,
+                            showBaselineComparison: $showBaselineComparison,
+                            onAccept: onAccept,
+                            onRevert: onRevert
+                        )
+                    } else if !isEditing {
+                        Button {
+                            draftContent = block.content
+                            onBeginEdit()
+                        } label: {
+                            Text("编辑")
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(MelonTheme.mutedText)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(MelonTheme.activePill.opacity(0.75))
+                                )
                         }
-
-                        Spacer()
-
-                        if entry.hasChanges {
-                            diffActionControls
-                        } else if isHovering && !isEditing {
-                            Button {
-                                startEditing(block)
-                            } label: {
-                                Text("编辑")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(MelonTheme.mutedText)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .fill(MelonTheme.activePill)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
+                        .buttonStyle(.plain)
                     }
                 }
 
@@ -441,29 +842,10 @@ private struct BDMBlockView: View {
                     inlineEditor(for: block)
                 } else {
                     renderedBlockBody(for: block)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
-                            startEditing(block)
-                        }
                 }
 
-                // Optional baseline diff comparison drawer for modified blocks
                 if entry.status == .modified && showBaselineComparison, let base = entry.baselineBlock {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("修改前基线内容：")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(MelonTheme.mutedText)
-                        Text(base.content)
-                            .font(.system(size: 12.5, design: .monospaced))
-                            .foregroundStyle(MelonTheme.secondaryText)
-                            .textSelection(.enabled)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(MelonTheme.disciplineBg)
-                    )
+                    BaselineComparisonDrawer(baselineContent: base.content)
                 }
 
                 // Closing `</>` tag for BDM blocks
@@ -473,86 +855,13 @@ private struct BDMBlockView: View {
                         .foregroundStyle(entry.status == .deleted ? MelonTheme.deletedAccent : MelonTheme.tagSage)
                 }
             }
-            .onHover { isHovering = $0 }
-        )
-    }
-
-    private func startEditing(_ block: BDMBlock) {
-        draftContent = block.content
-        onBeginEdit()
-    }
-
-    // MARK: - Block-Level Diff Review Controls
-
-    private var diffStatusLabel: String {
-        switch entry.status {
-        case .modified: return "Agent 刚更新"
-        case .added: return "Agent 新增"
-        case .deleted: return "Agent 建议删除"
-        case .unchanged: return ""
         }
     }
-
-    private var diffActionControls: some View {
-        HStack(spacing: 8) {
-            Text(diffStatusLabel)
-                .font(.system(size: 11.5))
-                .foregroundStyle(MelonTheme.mutedText)
-
-            if entry.status == .modified {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        showBaselineComparison.toggle()
-                    }
-                } label: {
-                    Text(showBaselineComparison ? "隐藏原稿" : "对比")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(MelonTheme.secondaryText)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(MelonTheme.activePill.opacity(0.75))
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-
-            Button(action: onAccept) {
-                Text("接受")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(MelonTheme.tagSage)
-                    )
-            }
-            .buttonStyle(.plain)
-
-            Button(action: onRevert) {
-                Text("还原")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(MelonTheme.secondaryText)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(MelonTheme.activePill)
-                    )
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    // MARK: - Rendered Body
 
     @ViewBuilder
     private func renderedBlockBody(for block: BDMBlock) -> some View {
         let coreBody = Group {
             if block.kind.isHighlightBlock {
-                // `<discipline>` warm light-gray #F3F2EC rounded highlight container, zero borders
                 Text(block.content)
                     .font(MelonTheme.bodyFont)
                     .foregroundStyle(MelonTheme.bodyCharcoal)
@@ -598,7 +907,6 @@ private struct BDMBlockView: View {
         }
     }
 
-    /// Flush-left 2-column grid (152pt amber-brown `#9A5B13` monospace key + flexible `#242422` value)
     private func keyValueGrid(block: BDMBlock) -> some View {
         let lines = block.content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let kvByLine = Dictionary(uniqueKeysWithValues: block.keyValues.map { ($0.lineIndex, $0) })
@@ -648,8 +956,6 @@ private struct BDMBlockView: View {
         }
     }
 
-    // MARK: - Focused Inline Editor (#F2F1EA, zero layout jitter)
-
     private func inlineEditor(for block: BDMBlock) -> some View {
         let lineCount = max(3, draftContent.split(separator: "\n", omittingEmptySubsequences: false).count + 1)
         let editorHeight = min(360, CGFloat(lineCount) * 22 + 18)
@@ -696,6 +1002,97 @@ private struct BDMBlockView: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }
+    }
+}
+
+// MARK: - Shared Diff Controls & Baseline Drawer
+
+private struct DiffActionControlsView: View {
+    let entry: BlockDiffEntry
+    @Binding var showBaselineComparison: Bool
+    let onAccept: () -> Void
+    let onRevert: () -> Void
+
+    private var statusLabel: String {
+        switch entry.status {
+        case .modified: return "Agent 刚更新"
+        case .added: return "Agent 新增"
+        case .deleted: return "Agent 建议删除"
+        case .unchanged: return ""
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(statusLabel)
+                .font(.system(size: 11.5))
+                .foregroundStyle(MelonTheme.mutedText)
+
+            if entry.status == .modified {
+                Button {
+                    showBaselineComparison.toggle()
+                } label: {
+                    Text(showBaselineComparison ? "隐藏原稿" : "对比")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(MelonTheme.secondaryText)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(MelonTheme.activePill.opacity(0.75))
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button(action: onAccept) {
+                Text("接受")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(MelonTheme.tagSage)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onRevert) {
+                Text("还原")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(MelonTheme.secondaryText)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(MelonTheme.activePill)
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+private struct BaselineComparisonDrawer: View {
+    let baselineContent: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("修改前基线内容：")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(MelonTheme.mutedText)
+            Text(baselineContent)
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(MelonTheme.secondaryText)
+                .textSelection(.enabled)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(MelonTheme.disciplineBg)
+        )
     }
 }
 

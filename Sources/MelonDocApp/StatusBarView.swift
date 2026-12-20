@@ -98,7 +98,7 @@ struct StatusBarView: View {
                 state.toggleSourceMode()
             } label: {
                 HStack(spacing: 4) {
-                    Text(state.isSourceMode ? "画布" : "源码")
+                    Text(state.isSourceMode ? "阅读" : "源码")
                         .font(.system(size: 11.5, weight: state.isSourceMode ? .semibold : .regular))
                     Text("⌘E")
                         .font(.system(size: 10.5, design: .monospaced))

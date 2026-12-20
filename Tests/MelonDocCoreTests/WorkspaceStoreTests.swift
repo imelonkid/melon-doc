@@ -206,4 +206,46 @@ final class WorkspaceStoreTests: XCTestCase {
 
         wait(for: [exp], timeout: 5.0)
     }
+
+    func testDirectoryWatcherIgnoresInternalAndTempFilesAndStopsCleanly() throws {
+        let store = try WorkspaceStore(rootURL: tempDir)
+        let watcher = store.makeWatcher(latency: 0.05)
+
+        let root = store.rootURL.path
+        XCTAssertNil(watcher.filterRelativePath("\(root)/.melon-doc/index.sqlite"))
+        XCTAssertNil(watcher.filterRelativePath("\(root)/.melon-doc/index.sqlite-wal"))
+        XCTAssertNil(watcher.filterRelativePath("\(root)/.melon-doc/index.sqlite-shm"))
+        XCTAssertNil(watcher.filterRelativePath("\(root)/.melon-doc/snapshots/AGENTS.md"))
+        XCTAssertNil(watcher.filterRelativePath("\(root)/.git/index"))
+        XCTAssertNil(watcher.filterRelativePath("\(root)/.AGENTS.md.tmp.1234"))
+        XCTAssertNil(watcher.filterRelativePath("\(root)/notes/foo.sqlite-wal"))
+        XCTAssertEqual(watcher.filterRelativePath("\(root)/AGENTS.md"), "AGENTS.md")
+        XCTAssertEqual(watcher.filterRelativePath("\(root)/sub/guide.md"), "sub/guide.md")
+
+        // Stress rapid start/stop while files are being written (regression test for AB-BA deadlock)
+        for i in 0..<5 {
+            watcher.start { _ in }
+            let url = tempDir.appendingPathComponent("burst-\(i).md")
+            try "# Burst \(i)\n".write(to: url, atomically: true, encoding: .utf8)
+            watcher.stop()
+        }
+    }
+
+    func testScanTreeHandlesSymlinkLoopWithoutHanging() throws {
+        let subDir = tempDir.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        let loopLink = subDir.appendingPathComponent("loop")
+        try FileManager.default.createSymbolicLink(at: loopLink, withDestinationURL: tempDir)
+
+        let store = try WorkspaceStore(rootURL: tempDir)
+        try store.createDocument(relativePath: "sub/doc.md", content: "<meta>\ntitle: Safe\n</>\n")
+
+        let tree = try store.scanTree()
+        XCTAssertEqual(tree.count, 1)
+        XCTAssertEqual(tree[0].name, "sub")
+        XCTAssertEqual(tree[0].children?.map(\.relativePath), ["sub/doc.md"])
+
+        let docs = try store.listDocuments()
+        XCTAssertEqual(docs.map(\.relativePath), ["sub/doc.md"])
+    }
 }
