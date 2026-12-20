@@ -399,15 +399,12 @@ struct BDMLayoutBlockView: View {
                     .foregroundStyle(theme.accentText)
             }
 
-            if let title = spec.title, !title.isEmpty {
-                Text(title)
-                    .font(.system(size: 22, weight: .bold, design: .serif))
-                    .foregroundStyle(theme.titleInk)
-                    .textSelection(.enabled)
+            if spec.title != nil || spec.accent != nil || spec.titleAfter != nil {
+                heroTitleView
             }
 
             if let subtitle = spec.subtitle, !subtitle.isEmpty {
-                Text(subtitle)
+                Text(renderLayoutInlineMarkdown(subtitle, theme: theme))
                     .font(.system(size: 13.5))
                     .foregroundStyle(theme.secondaryText)
                     .lineSpacing(4.5)
@@ -443,6 +440,37 @@ struct BDMLayoutBlockView: View {
                         .stroke(theme.hairline, lineWidth: 1)
                 )
         )
+    }
+
+    private var heroTitleView: some View {
+        var combined = AttributedString()
+        if let title = spec.title, !title.isEmpty {
+            var part = AttributedString(title)
+            part.font = .system(size: 22, weight: .bold, design: .serif)
+            part.foregroundColor = theme.titleInk
+            combined.append(part)
+        }
+        if let accent = spec.accent, !accent.isEmpty {
+            if !combined.characters.isEmpty {
+                combined.append(AttributedString(" "))
+            }
+            var part = AttributedString(accent)
+            part.font = .system(size: 23, weight: .bold, design: .serif).italic()
+            part.foregroundColor = theme.accentText
+            combined.append(part)
+        }
+        if let after = spec.titleAfter, !after.isEmpty {
+            if !combined.characters.isEmpty {
+                combined.append(AttributedString(" "))
+            }
+            var part = AttributedString(after)
+            part.font = .system(size: 22, weight: .bold, design: .serif)
+            part.foregroundColor = theme.titleInk
+            combined.append(part)
+        }
+        return Text(combined)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: Split (2-column side-by-side)
@@ -498,11 +526,7 @@ struct BDMLayoutBlockView: View {
                         .foregroundStyle(theme.mutedText)
                 }
                 if !section.body.isEmpty {
-                    Text(section.body)
-                        .font(MelonTheme.bodyFont)
-                        .foregroundStyle(theme.secondaryText)
-                        .lineSpacing(4.5)
-                        .textSelection(.enabled)
+                    layoutParagraphStack(section.body, fontSize: 13.5, lineSpacing: 4.5)
                 }
             }
         }
@@ -569,11 +593,7 @@ struct BDMLayoutBlockView: View {
                 )
             }
             if !section.body.isEmpty {
-                Text(section.body)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(theme.secondaryText)
-                    .lineSpacing(3.5)
-                    .textSelection(.enabled)
+                layoutParagraphStack(section.body, fontSize: 12.5, lineSpacing: 3.5)
             }
         }
         .padding(.horizontal, elevated ? 12 : 4)
@@ -647,11 +667,7 @@ struct BDMLayoutBlockView: View {
                                 }
                             }
                             if !section.body.isEmpty {
-                                Text(section.body)
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(theme.secondaryText)
-                                    .lineSpacing(3.5)
-                                    .textSelection(.enabled)
+                                layoutParagraphStack(section.body, fontSize: 12.5, lineSpacing: 3.5)
                             }
                         }
                         .padding(.bottom, isLast ? 2 : 12)
@@ -660,4 +676,43 @@ struct BDMLayoutBlockView: View {
             }
         }
     }
+
+    private func layoutParagraphStack(_ text: String, fontSize: CGFloat, lineSpacing: CGFloat) -> some View {
+        let paragraphs = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, para in
+                Text(renderLayoutInlineMarkdown(para, theme: theme))
+                    .font(.system(size: fontSize))
+                    .foregroundStyle(theme.secondaryText)
+                    .lineSpacing(lineSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+}
+
+private func renderLayoutInlineMarkdown(_ raw: String, theme: BDMTheme) -> AttributedString {
+    var attributed: AttributedString
+    if let parsed = try? AttributedString(
+        markdown: raw,
+        options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    ) {
+        attributed = parsed
+    } else {
+        attributed = AttributedString(raw)
+    }
+    for run in attributed.runs {
+        if run.inlinePresentationIntent?.contains(.code) == true {
+            attributed[run.range].font = .system(size: 12, design: .monospaced)
+            attributed[run.range].backgroundColor = theme.inlineCodeBg
+            attributed[run.range].foregroundColor = theme.bodyInk
+        }
+    }
+    return attributed
 }

@@ -204,7 +204,7 @@ body: 引入 media / gallery / layout 语义块，并实现可插拔多主题渲
 
 | 原语名称 | 作用 | 核心参数 | 返回内容 |
 |---|---|---|---|
-| `list_documents` | 列出 Space 中的文档（默认最多 3 层目录） | `prefix?`（子目录前缀）, `tag?`（按标签过滤） | `documents[]`: `path`, `title`, `tags`, `blockCount`, `updatedAt`, `docHash` |
+| `list_documents` | 列出 Space 中的文档（默认最多 2 层目录） | `prefix?`（子目录前缀）, `tag?`（按标签过滤） | `documents[]`: `path`, `title`, `tags`, `blockCount`, `updatedAt`, `docHash` |
 | `search_documents` | 全文与语义块检索（SQLite FTS5） | `query`（检索词）, `tag?`（限定块标签）, `limit?`（默认 20） | `matches[]`: `path`, `title`, `blockId`, `tag`, `snippet`, `rank` |
 | `read_blocks` | 按块读取单篇文档 | `path`, `blockIds?`（按 ID 过滤）, `tags?`（按标签过滤） | `path`, `docHash`, `blocks[]`（含 `blockId`, `index`, `kind`, `tag`, `content`, `keyValues?`, `media?`, `gallery?`, `layout?`, `startLine`, `endLine`） |
 | `update_block` | 原子更新指定语义块 | `path`, `blockId`（或 `index`）, `content`, `tag?`, `expectedDocHash?` | `path`, `docHash`, `block`（更新后的块对象） |

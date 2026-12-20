@@ -249,32 +249,29 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(docs.map(\.relativePath), ["sub/doc.md"])
     }
 
-    func testScanTreeAndListDocumentsCapAtThreeDirectoryLevels() throws {
+    func testScanTreeAndListDocumentsCapAtTwoDirectoryLevels() throws {
         let store = try WorkspaceStore(rootURL: tempDir)
         try store.createDocument(relativePath: "root.md", content: "<meta>\ntitle: Root\n</>\n")
         try store.createDocument(relativePath: "l1/d1.md", content: "<meta>\ntitle: D1\n</>\n")
         try store.createDocument(relativePath: "l1/l2/d2.md", content: "<meta>\ntitle: D2\n</>\n")
         try store.createDocument(relativePath: "l1/l2/l3/d3.md", content: "<meta>\ntitle: D3\n</>\n")
-        try store.createDocument(relativePath: "l1/l2/l3/l4/d4.md", content: "<meta>\ntitle: D4\n</>\n")
 
-        // Default maxDepth = 3: includes l1, l2, l3 folders and d3.md, but omits l4 folder and d4.md
+        // Default maxDepth = 2: includes l1 and l2 folders plus d2.md, omits l3 subfolder and d3.md
         let tree = try store.scanTree()
         XCTAssertEqual(tree.map(\.name), ["l1", "root.md"])
         let l1 = tree[0]
         XCTAssertEqual(l1.children?.map(\.name), ["l2", "d1.md"])
         let l2 = l1.children![0]
-        XCTAssertEqual(l2.children?.map(\.name), ["l3", "d2.md"])
-        let l3 = l2.children![0]
-        XCTAssertEqual(l3.children?.map(\.name), ["d3.md"]) // l4 subfolder is capped!
+        XCTAssertEqual(l2.children?.map(\.name), ["d2.md"]) // l3 subfolder is capped!
 
         let docs = try store.listDocuments()
         XCTAssertEqual(
             docs.map(\.relativePath),
-            ["l1/d1.md", "l1/l2/d2.md", "l1/l2/l3/d3.md", "root.md"]
+            ["l1/d1.md", "l1/l2/d2.md", "root.md"]
         )
 
-        // Custom maxDepth = 4 includes d4.md when explicitly requested
-        let docsDepth4 = try store.listDocuments(maxDepth: 4)
-        XCTAssertTrue(docsDepth4.map(\.relativePath).contains("l1/l2/l3/l4/d4.md"))
+        // Custom maxDepth = 3 includes d3.md when explicitly requested
+        let docsDepth3 = try store.listDocuments(maxDepth: 3)
+        XCTAssertTrue(docsDepth3.map(\.relativePath).contains("l1/l2/l3/d3.md"))
     }
 }

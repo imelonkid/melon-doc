@@ -8,6 +8,12 @@ enum MainPane: Equatable {
     case document
 }
 
+enum SecondaryScope: Equatable, Hashable {
+    case allDocuments
+    case rootDocuments
+    case folder(String) // Level-1 folder relativePath
+}
+
 enum CanvasMode: String, CaseIterable, Identifiable {
     case reader = "阅读"
     case bdmEdit = "BDM 编辑"
@@ -140,7 +146,7 @@ private actor WorkspaceWorker {
         try? newStore.rebuildSearchIndex()
         self.store = newStore
 
-        let nodes = try newStore.scanTree(includeAttachments: includeAttachments, maxDepth: 3)
+        let nodes = try newStore.scanTree(includeAttachments: includeAttachments, maxDepth: 2)
         let pendingReviews = try newStore.allPendingReviews()
 
         let defaultCandidates = ["架构决策记录.md", "BDM 语法规范.md", "AGENTS.md"]
@@ -175,7 +181,7 @@ private actor WorkspaceWorker {
 
     func scanTreeAndReviews(includeAttachments: Bool) throws -> TreeAndReviews {
         guard let store else { return TreeAndReviews(nodes: [], pendingReviews: []) }
-        let nodes = try store.scanTree(includeAttachments: includeAttachments, maxDepth: 3)
+        let nodes = try store.scanTree(includeAttachments: includeAttachments, maxDepth: 2)
         let reviews = try store.allPendingReviews()
         return TreeAndReviews(nodes: nodes, pendingReviews: reviews)
     }
@@ -343,12 +349,15 @@ final class AppState: ObservableObject {
     // MARK: - Main Entry Pane, Theme & View Modes
     @Published var themeID: BDMThemeID = .editorialLightGreen
     @Published var mainPane: MainPane = .chat
+    @Published var secondaryScope: SecondaryScope = .allDocuments
     @Published var canvasMode: CanvasMode = .reader
+    @Published var isSplitPreviewMode: Bool = false
     @Published var editingBlockID: String?
     @Published var sourceDraftText: String = ""
     @Published var activeSectionBlockID: String?
     @Published var explicitScrollTarget: (id: UUID, blockID: String)?
     @Published var isSidebarVisible: Bool = true
+    @Published var isSecondaryVisible: Bool = true
     @Published var isAgentPanelVisible: Bool = false
     @Published var showAttachmentsInTree: Bool = true
     @Published var activeModal: ActiveModal?
@@ -403,6 +412,10 @@ final class AppState: ObservableObject {
         }
         if let docIdx = args.firstIndex(of: "--doc"), docIdx + 1 < args.count {
             initialDocOverride = args[docIdx + 1]
+            mainPane = .document
+        }
+        if args.contains("--split") {
+            isSplitPreviewMode = true
             mainPane = .document
         }
 
@@ -497,10 +510,72 @@ final class AppState: ObservableObject {
         """
     }
 
+    /// Live-parsed document used by the Right Preview pane when Left-Source / Right-Preview split mode is active.
+    var livePreviewDocument: BDMDocument? {
+        guard let doc = currentDocument else { return nil }
+        if isSplitPreviewMode && sourceDraftText != doc.rawText {
+            return BDMParser.parse(sourceDraftText, relativePath: doc.relativePath)
+        }
+        return doc
+    }
+
+    var level1Folders: [WorkspaceNode] {
+        nodes.filter { $0.isDirectory }
+    }
+
+    var rootFiles: [WorkspaceNode] {
+        nodes.filter { !$0.isDirectory }
+    }
+
+    var scopedSecondaryNodes: [WorkspaceNode] {
+        switch secondaryScope {
+        case .allDocuments:
+            return nodes
+        case .rootDocuments:
+            return rootFiles
+        case .folder(let relPath):
+            return nodes.first(where: { $0.isDirectory && $0.relativePath == relPath })?.children ?? []
+        }
+    }
+
+    var secondaryHeaderTitle: String {
+        if mainPane == .chat {
+            return "最近对话"
+        }
+        switch secondaryScope {
+        case .allDocuments: return "全部文档"
+        case .rootDocuments: return "根目录文档"
+        case .folder(let relPath): return (relPath as NSString).lastPathComponent
+        }
+    }
+
+    func selectLevel1Scope(_ scope: SecondaryScope) {
+        secondaryScope = scope
+        isSecondaryVisible = true
+        if mainPane == .chat {
+            mainPane = .document
+        }
+    }
+
+    func toggleSplitPreviewMode() {
+        if mainPane == .chat {
+            openCurrentOrFirstDocument()
+        }
+        if isSplitPreviewMode {
+            commitSourceModeIfNeeded()
+            isSplitPreviewMode = false
+        } else {
+            editingBlockID = nil
+            sourceDraftText = currentDocument?.rawText ?? ""
+            canvasMode = .reader
+            isSplitPreviewMode = true
+        }
+    }
+
     // MARK: - Pane & Mode Switching
 
     func showChatPane() {
-        if mainPane == .document && canvasMode == .source {
+        if mainPane == .document && (canvasMode == .source || isSplitPreviewMode) {
             commitSourceModeIfNeeded()
         }
         mainPane = .chat
@@ -515,6 +590,10 @@ final class AppState: ObservableObject {
     }
 
     func setCanvasMode(_ newMode: CanvasMode) {
+        if isSplitPreviewMode {
+            commitSourceModeIfNeeded()
+            isSplitPreviewMode = false
+        }
         guard newMode != canvasMode else { return }
         if canvasMode == .source {
             commitSourceModeIfNeeded()
@@ -1447,10 +1526,10 @@ final class AppState: ObservableObject {
                             snippet: "ADR-001 本地纯文本目录作为唯一事实源 · 原生 Swift 零依赖"
                         ),
                         AgentDocumentRef(
-                            relativePath: "研究/架构/存储/FTS5分词与索引.md",
+                            relativePath: "研究/架构/FTS5分词与索引.md",
                             title: "FTS5 分词与索引",
                             blockID: "summary#0",
-                            badge: "3级目录",
+                            badge: "2级目录",
                             snippet: "本地 SQLite3 FTS5 派生缓存与中文前缀检索设计"
                         )
                     ]

@@ -126,9 +126,9 @@ public final class WorkspaceStore: @unchecked Sendable {
     /// Recursively scans the workspace into a tree of folders and `.md` files (optionally including attachments).
     /// - Parameters:
     ///   - includeAttachments: Whether to include non-Markdown files.
-    ///   - maxDepth: Maximum folder nesting depth (default `3`: depth 1 = top-level folder, depth 2 = child folder,
-    ///     depth 3 = grandchild folder; files inside depth-3 folders are included, deeper subfolders are omitted).
-    public func scanTree(includeAttachments: Bool = false, maxDepth: Int = 3) throws -> [WorkspaceNode] {
+    ///   - maxDepth: Maximum folder nesting depth (default `2`: depth 1 = top-level folder, depth 2 = child folder;
+    ///     files inside depth-2 folders are included, depth-3+ subfolders are omitted).
+    public func scanTree(includeAttachments: Bool = false, maxDepth: Int = 2) throws -> [WorkspaceNode] {
         var visitedDirs: Set<String> = [rootURL.path]
         return try buildNodes(
             in: rootURL,
@@ -141,7 +141,7 @@ public final class WorkspaceStore: @unchecked Sendable {
     }
 
     /// Lists all `.md` documents in the workspace with optional subdirectory prefix, `<meta> tags`, and folder depth filtering.
-    public func listDocuments(prefix: String? = nil, tag: String? = nil, maxDepth: Int = 3) throws -> [DocumentSummary] {
+    public func listDocuments(prefix: String? = nil, tag: String? = nil, maxDepth: Int = 2) throws -> [DocumentSummary] {
         let relPaths = try collectMarkdownRelativePaths(maxDepth: max(0, maxDepth))
         let normalizedPrefix = prefix?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedTag = tag?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -516,7 +516,7 @@ public final class WorkspaceStore: @unchecked Sendable {
         }
     }
 
-    private func collectMarkdownRelativePaths(maxDepth: Int = 3) throws -> [String] {
+    private func collectMarkdownRelativePaths(maxDepth: Int = 2) throws -> [String] {
         var result: [String] = []
         var visitedDirs: Set<String> = [rootURL.path]
         try collectMarkdownPaths(

@@ -7,11 +7,19 @@ struct MelonDocRootView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
+                // Column 1: Primary Navigation & Level-1 Directories
                 if state.isSidebarVisible {
                     SidebarView(state: state)
-                    Divider().overlay(MelonTheme.hairline)
+                    Divider().overlay(state.theme.hairline)
                 }
 
+                // Column 2: Secondary List (Recent Chats or Max-2-Level Subfolders & Docs)
+                if state.isSecondaryVisible {
+                    SecondaryListView(state: state)
+                    Divider().overlay(state.theme.hairline)
+                }
+
+                // Column 3: Content Pane (AI Chat or Single-Page Document / Left-Source Right-Preview Split)
                 if state.mainPane == .chat {
                     MainChatView(state: state)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -20,7 +28,7 @@ struct MelonDocRootView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     if state.isAgentPanelVisible {
-                        Divider().overlay(MelonTheme.hairline)
+                        Divider().overlay(state.theme.hairline)
                         AgentPanelView(state: state)
                             .transition(.move(edge: .trailing))
                     }
@@ -190,6 +198,11 @@ struct MelonDocApp: App {
                     state.toggleSourceMode()
                 }
                 .keyboardShortcut("e", modifiers: .command)
+
+                Button(state.isSplitPreviewMode ? "退出源码/预览分屏" : "左侧源码 / 右侧实时预览分屏") {
+                    state.toggleSplitPreviewMode()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
 
                 Button("聚焦全文检索") {
                     state.isSidebarVisible = true

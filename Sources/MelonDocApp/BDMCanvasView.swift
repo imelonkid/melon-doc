@@ -12,6 +12,8 @@ struct BDMCanvasView: View {
 
             if let attachmentURL = state.selectedAttachmentURL {
                 attachmentPreview(url: attachmentURL)
+            } else if state.isSplitPreviewMode, let doc = state.livePreviewDocument {
+                splitSourceAndPreviewCanvas(doc: doc)
             } else if state.isSourceMode {
                 sourceModeCanvas
             } else if let doc = state.currentDocument {
@@ -38,7 +40,22 @@ struct BDMCanvasView: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .help(state.isSidebarVisible ? "收起侧边栏 (⌘\\)" : "展开侧边栏 (⌘\\)")
+            .help(state.isSidebarVisible ? "收起主导航栏 (⌘\\)" : "展开主导航栏 (⌘\\)")
+
+            if !state.isSecondaryVisible {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        state.isSecondaryVisible = true
+                    }
+                } label: {
+                    Image(systemName: "list.bullet.indent")
+                        .font(.system(size: 12))
+                        .foregroundStyle(MelonTheme.secondaryText)
+                        .frame(width: 22, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help("展开二级目录栏")
+            }
 
             HStack(spacing: 5) {
                 Button { state.goBack() } label: {
@@ -111,6 +128,29 @@ struct BDMCanvasView: View {
             // Segmented mode switcher: 阅读（默认） | BDM 编辑 | 源码
             if state.currentDocument != nil && state.selectedAttachmentURL == nil {
                 modeSwitcherControl
+            }
+
+            // Split Mode toggle: Left Source | Right Live Preview
+            if state.currentDocument != nil && state.selectedAttachmentURL == nil {
+                Button {
+                    state.toggleSplitPreviewMode()
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "rectangle.split.2x1")
+                            .font(.system(size: 11))
+                        Text("分屏")
+                            .font(.system(size: 11.5, weight: state.isSplitPreviewMode ? .semibold : .medium))
+                    }
+                    .foregroundStyle(state.isSplitPreviewMode ? Color.white : MelonTheme.secondaryText)
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(state.isSplitPreviewMode ? theme.accent : MelonTheme.activePill.opacity(0.85))
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("左侧源码 / 右侧实时预览分屏 (⌘⇧S)")
             }
 
             // Back to full AI Chat entry
@@ -337,6 +377,82 @@ struct BDMCanvasView: View {
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 4)
+    }
+
+    // MARK: - Split Mode Canvas: Left BDM Source | Right Live Rendered Preview
+
+    private func splitSourceAndPreviewCanvas(doc: BDMDocument) -> some View {
+        let entries: [BlockDiffEntry] = {
+            if let review = state.currentReviewState, doc.rawText == review.current.rawText {
+                return review.entries
+            }
+            return BDMBlockDiff.diff(baseline: state.currentReviewState?.baseline ?? doc, current: doc)
+        }()
+
+        return HStack(spacing: 0) {
+            // Left: Live 3-Color BDM Source Editor
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text("BDM / Markdown 源码")
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(theme.accentText)
+                    Spacer()
+                    Text("实时预览 · 自动保存")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.mutedText)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(theme.sidebarBg.opacity(0.7))
+
+                Divider().overlay(theme.hairline)
+
+                BDMSourceEditorView(text: $state.sourceDraftText, theme: theme) {
+                    state.commitSourceModeIfNeeded()
+                }
+            }
+            .frame(minWidth: 320, maxWidth: .infinity)
+
+            Divider().overlay(theme.hairline)
+
+            // Right: Live Rendered Preview (follows active theme!)
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(theme.accent)
+                        .frame(width: 6, height: 6)
+                    Text("实时预览 · \(state.themeID.displayName)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(theme.titleInk)
+                    Spacer()
+                    Button("退出分屏") {
+                        state.toggleSplitPreviewMode()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(theme.accentText)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(theme.sidebarBg.opacity(0.7))
+
+                Divider().overlay(theme.hairline)
+
+                if theme.id == .editorialMagazine {
+                    BDMMagazineDocumentView(
+                        doc: doc,
+                        entries: entries,
+                        workspaceRootURL: state.workspaceURL,
+                        onPreviewFile: { state.quickLookModalURL = $0 },
+                        onAccept: { state.acceptBlock($0) },
+                        onRevert: { state.revertBlock($0) }
+                    )
+                } else {
+                    standardDocumentCanvas(doc: doc, entries: entries)
+                }
+            }
+            .frame(minWidth: 360, maxWidth: .infinity)
+        }
     }
 
     // MARK: - Source Mode Canvas (⌘E)
@@ -616,55 +732,59 @@ private struct ReaderBlockView: View {
         let extraPairs = block.keyValues.filter { !knownKeys.contains($0.key.lowercased()) }
 
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                if let status, !status.isEmpty {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(MelonTheme.accentTeal)
-                            .frame(width: 5.5, height: 5.5)
-                        Text(status)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(MelonTheme.accentGreenText)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    if let status, !status.isEmpty {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(MelonTheme.accentTeal)
+                                .frame(width: 5.5, height: 5.5)
+                            Text(status)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(MelonTheme.accentGreenText)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule().fill(MelonTheme.accentTealSoft)
+                        )
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule().fill(MelonTheme.accentTealSoft)
-                    )
-                }
 
-                if let owner, !owner.isEmpty {
-                    HStack(spacing: 4) {
-                        Image(systemName: "person")
-                            .font(.system(size: 10.5))
-                        Text(owner)
-                            .font(.system(size: 12))
+                    if let owner, !owner.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "person")
+                                .font(.system(size: 10.5))
+                            Text(owner)
+                                .font(.system(size: 12))
+                        }
+                        .foregroundStyle(MelonTheme.mutedText)
                     }
-                    .foregroundStyle(MelonTheme.mutedText)
-                }
 
-                if let updated, !updated.isEmpty {
-                    HStack(spacing: 4) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 10.5))
-                        Text(updated)
-                            .font(.system(size: 12))
+                    if let updated, !updated.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "calendar")
+                                .font(.system(size: 10.5))
+                            Text(updated)
+                                .font(.system(size: 12))
+                        }
+                        .foregroundStyle(MelonTheme.mutedText)
                     }
-                    .foregroundStyle(MelonTheme.mutedText)
-                }
 
-                if !tags.isEmpty {
-                    HStack(spacing: 5) {
-                        ForEach(tags, id: \.self) { tag in
-                            Text("#\(tag)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(MelonTheme.secondaryText)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                        .fill(MelonTheme.disciplineBg)
-                                )
+                    if !tags.isEmpty {
+                        HStack(spacing: 5) {
+                            ForEach(tags, id: \.self) { tag in
+                                Text("#\(tag)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(MelonTheme.secondaryText)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                            .fill(MelonTheme.disciplineBg)
+                                    )
+                            }
                         }
                     }
                 }

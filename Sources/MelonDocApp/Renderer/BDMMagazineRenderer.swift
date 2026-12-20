@@ -2,8 +2,9 @@ import AppKit
 import MelonDocCore
 import SwiftUI
 
-/// Print / Magazine-grade editorial renderer for the `杂志刊物` (`BDMThemeID.editorialMagazine`) theme.
-/// Renders pure theme-agnostic BDM v1.1 AST blocks as crisp ivory magazine spreads on a warm desk backdrop.
+/// Universal single-page Print / Magazine editorial renderer for the `杂志刊物` (`BDMThemeID.editorialMagazine`) theme.
+/// Renders ANY pure BDM + Markdown document as one continuous warm-ivory magazine page on a calm desk backdrop,
+/// with zero hardcoded document assumptions and full pale-pink hover diff review support.
 struct BDMMagazineDocumentView: View {
     let doc: BDMDocument
     let entries: [BlockDiffEntry]
@@ -13,264 +14,161 @@ struct BDMMagazineDocumentView: View {
     let onRevert: (String) -> Void
 
     @Environment(\.bdmTheme) private var theme
-    @State private var spreadIndex: Int = 0
 
-    private struct MagazinePage: Identifiable {
-        let id: Int
-        let heroEntry: BlockDiffEntry?
-        let columnsEntry: BlockDiffEntry?
-        let trailingDisciplineEntry: BlockDiffEntry?
-        let extraEntries: [BlockDiffEntry]
+    private var hasHeroBlock: Bool {
+        entries.contains { entry in
+            entry.kind == .layout && (entry.currentBlock ?? entry.baselineBlock)?.layout?.type == .hero
+        }
     }
 
     var body: some View {
-        let pages = buildPages()
-        let spreads = stride(from: 0, to: pages.count, by: 2).map { start in
-            Array(pages[start..<min(start + 2, pages.count)])
-        }
-        let safeSpreadIdx = min(max(0, spreadIndex), max(0, spreads.count - 1))
+        let metaEntry = entries.first(where: { $0.kind == .meta })
+        let bodyEntries = entries.filter { $0.kind != .meta }
 
-        ZStack {
-            theme.paperBg.ignoresSafeArea()
-
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(spacing: 14) {
-                    if !spreads.isEmpty {
-                        let currentPages = spreads[safeSpreadIdx]
-                        HStack(alignment: .top, spacing: 14) {
-                            ForEach(currentPages) { page in
-                                magazineSheet(page: page)
-                                    .frame(maxWidth: .infinity, alignment: .top)
-                            }
-                        }
-                        .frame(maxWidth: currentPages.count == 2 ? 1140 : 660)
-                        .padding(.horizontal, 22)
-                        .padding(.top, 16)
-                        .padding(.bottom, 20)
-                    }
-
-                    if spreads.count > 1 {
-                        HStack(spacing: 12) {
-                            Button {
-                                spreadIndex = max(0, safeSpreadIdx - 1)
-                            } label: {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(safeSpreadIdx > 0 ? theme.titleInk : theme.mutedText.opacity(0.4))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(safeSpreadIdx == 0)
-
-                            Text("跨页 \(safeSpreadIdx + 1) / \(spreads.count)")
-                                .font(.system(size: 11, design: .serif))
-                                .foregroundStyle(theme.mutedText)
-
-                            Button {
-                                spreadIndex = min(spreads.count - 1, safeSpreadIdx + 1)
-                            } label: {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(safeSpreadIdx < spreads.count - 1 ? theme.titleInk : theme.mutedText.opacity(0.4))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(safeSpreadIdx >= spreads.count - 1)
-                        }
-                        .padding(.bottom, 14)
-                    }
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 0) {
+                // Running Header
+                VStack(spacing: 7) {
+                    Text(doc.title)
+                        .font(songtiFont(size: 10.5))
+                        .foregroundStyle(theme.mutedText)
+                        .lineLimit(1)
+                    Rectangle()
+                        .fill(Color(hex: 0x9C9A94).opacity(0.55))
+                        .frame(height: 0.75)
                 }
-                .frame(maxWidth: .infinity)
-            }
+                .padding(.bottom, 22)
 
-            // Floating circular editorial page-flip buttons (matching print reader feel)
-            if spreads.count > 1 {
-                HStack {
-                    if safeSpreadIdx > 0 {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                spreadIndex = max(0, safeSpreadIdx - 1)
+                // If document has no `<layout type: hero>`, render a clean editorial Songti header + `<meta>` strip
+                if !hasHeroBlock {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(doc.title)
+                            .font(songtiFont(size: 26, weight: .semibold))
+                            .foregroundStyle(theme.titleInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+
+                        if let metaEntry, let metaBlock = metaEntry.currentBlock ?? metaEntry.baselineBlock {
+                            MagazineDiffWrapper(entry: metaEntry, onAccept: onAccept, onRevert: onRevert) {
+                                magazineMetaStrip(block: metaBlock)
                             }
-                        } label: {
-                            Image(systemName: "arrow.left")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color.white)
-                                .frame(width: 34, height: 34)
-                                .background(Circle().fill(Color(hex: 0x2B2B28).opacity(0.85)))
-                                .shadow(color: Color.black.opacity(0.18), radius: 6, y: 2)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.leading, 14)
                     }
+                    .padding(.bottom, 16)
 
-                    Spacer()
+                    Rectangle()
+                        .fill(theme.hairline)
+                        .frame(height: 0.8)
+                        .padding(.bottom, 16)
+                }
 
-                    if safeSpreadIdx < spreads.count - 1 {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                spreadIndex = min(spreads.count - 1, safeSpreadIdx + 1)
-                            }
-                        } label: {
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color.white)
-                                .frame(width: 34, height: 34)
-                                .background(Circle().fill(Color(hex: 0x2B2B28).opacity(0.85)))
-                                .shadow(color: Color.black.opacity(0.18), radius: 6, y: 2)
+                // Universal single-page vertical flow rendering EVERY BDM & Markdown block genuinely
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(bodyEntries.enumerated()), id: \.element.id) { idx, entry in
+                        let prev = idx > 0 ? bodyEntries[idx - 1] : nil
+                        let needsHairline = idx > 0 && !entry.hasChanges && !(prev?.hasChanges ?? false)
+                        if needsHairline {
+                            Rectangle()
+                                .fill(theme.hairline)
+                                .frame(height: 0.8)
+                                .padding(.vertical, 16)
+                        } else if idx > 0 {
+                            Spacer().frame(height: 12)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 14)
+
+                        MagazineDiffWrapper(entry: entry, onAccept: onAccept, onRevert: onRevert) {
+                            renderBlock(entry: entry)
+                        }
                     }
                 }
             }
+            .padding(.horizontal, 40)
+            .padding(.top, 24)
+            .padding(.bottom, 44)
+            .frame(maxWidth: 820, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(theme.cardBg)
+                    .shadow(color: Color.black.opacity(0.075), radius: 10, y: 3)
+            )
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
+        .background(theme.paperBg)
     }
 
-    // MARK: - Pagination Builder (Pure AST -> Magazine Pages)
+    // MARK: - Universal Block Dispatcher
 
-    private func buildPages() -> [MagazinePage] {
-        let contentEntries = entries.filter { $0.kind != .meta }
-        var pages: [MagazinePage] = []
-        var i = 0
+    @ViewBuilder
+    private func renderBlock(entry: BlockDiffEntry) -> some View {
+        if let block = entry.currentBlock ?? entry.baselineBlock {
+            switch block.kind {
+            case .meta:
+                magazineMetaStrip(block: block)
 
-        while i < contentEntries.count {
-            let current = contentEntries[i]
-            let block = current.currentBlock ?? current.baselineBlock
+            case .summary:
+                Text(magazineInlineAttributed(block.content))
+                    .font(songtiFont(size: 13.5))
+                    .foregroundStyle(theme.secondaryText)
+                    .lineSpacing(6)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
 
-            // Cover / Opening Page: Hero Masthead + first Columns spread (+ optional trailing Discipline)
-            if current.kind == .layout, block?.layout?.type == .hero {
-                var colsEntry: BlockDiffEntry? = nil
-                var discEntry: BlockDiffEntry? = nil
-                i += 1
-                if i < contentEntries.count,
-                   contentEntries[i].kind == .layout,
-                   (contentEntries[i].currentBlock ?? contentEntries[i].baselineBlock)?.layout?.type == .columns
-                {
-                    colsEntry = contentEntries[i]
-                    i += 1
-                    if i < contentEntries.count, contentEntries[i].kind == .discipline {
-                        discEntry = contentEntries[i]
-                        i += 1
-                    }
-                }
-                pages.append(MagazinePage(
-                    id: pages.count,
-                    heroEntry: current,
-                    columnsEntry: colsEntry,
-                    trailingDisciplineEntry: discEntry,
-                    extraEntries: []
-                ))
-                continue
-            }
+            case .discipline:
+                magazineRuleCallout(block: block)
 
-            // Dedicated 2-Column Editorial Page
-            if current.kind == .layout, block?.layout?.type == .columns {
-                var discEntry: BlockDiffEntry? = nil
-                i += 1
-                if i < contentEntries.count, contentEntries[i].kind == .discipline {
-                    discEntry = contentEntries[i]
-                    i += 1
-                }
-                pages.append(MagazinePage(
-                    id: pages.count,
-                    heroEntry: nil,
-                    columnsEntry: current,
-                    trailingDisciplineEntry: discEntry,
-                    extraEntries: []
-                ))
-                continue
-            }
+            case .decision:
+                magazineDecisionRow(block: block)
 
-            // Collect remaining standard blocks into a clean editorial sheet
-            var extras: [BlockDiffEntry] = []
-            while i < contentEntries.count {
-                let next = contentEntries[i]
-                let nextBlock = next.currentBlock ?? next.baselineBlock
-                if next.kind == .layout,
-                   (nextBlock?.layout?.type == .hero || nextBlock?.layout?.type == .columns)
-                {
-                    break
-                }
-                extras.append(next)
-                i += 1
-            }
-            pages.append(MagazinePage(
-                id: pages.count,
-                heroEntry: nil,
-                columnsEntry: nil,
-                trailingDisciplineEntry: nil,
-                extraEntries: extras
-            ))
-        }
+            case .specs, .io:
+                magazineSpecSection(block: block)
 
-        if pages.isEmpty {
-            pages.append(MagazinePage(id: 0, heroEntry: nil, columnsEntry: nil, trailingDisciplineEntry: nil, extraEntries: contentEntries))
-        }
-        return pages
-    }
+            case .pitfalls, .sources, .openQuestions, .log, .custom:
+                magazineTitledSection(block: block)
 
-    // MARK: - Single Magazine Ivory Page Sheet
-
-    private func magazineSheet(page: MagazinePage) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Running Header
-            VStack(spacing: 7) {
-                Text(doc.title)
-                    .font(songtiFont(size: 10))
-                    .foregroundStyle(theme.mutedText)
-                    .lineLimit(1)
-                Rectangle()
-                    .fill(Color(hex: 0x9C9A94).opacity(0.55))
-                    .frame(height: 0.75)
-            }
-            .padding(.bottom, page.heroEntry != nil ? 22 : 16)
-
-            // Centered Masthead (if Page 1 has Hero)
-            if let heroEntry = page.heroEntry, let heroSpec = (heroEntry.currentBlock ?? heroEntry.baselineBlock)?.layout {
-                MagazineDiffWrapper(entry: heroEntry, onAccept: onAccept, onRevert: onRevert) {
-                    mastheadView(spec: heroSpec)
-                }
-                .padding(.bottom, 18)
-
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(height: 0.8)
-                    .padding(.bottom, 18)
-            }
-
-            // 2-Column Editorial Spread with crisp Vertical Hairline Divider
-            if let colsEntry = page.columnsEntry, let colsSpec = (colsEntry.currentBlock ?? colsEntry.baselineBlock)?.layout {
-                MagazineDiffWrapper(entry: colsEntry, onAccept: onAccept, onRevert: onRevert) {
-                    twoColumnSpreadView(
-                        sections: colsSpec.sections,
-                        trailingDiscipline: page.trailingDisciplineEntry
+            case .media:
+                if let media = block.media {
+                    BDMMediaBlockView(
+                        item: media,
+                        workspaceRootURL: workspaceRootURL,
+                        onPreviewFile: onPreviewFile
                     )
                 }
-            }
 
-            // Any extra non-column blocks (media, gallery, timeline, ADR, markdown)
-            if !page.extraEntries.isEmpty {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(page.extraEntries) { entry in
-                        MagazineDiffWrapper(entry: entry, onAccept: onAccept, onRevert: onRevert) {
-                            magazineExtraBlock(entry: entry)
-                        }
+            case .gallery:
+                if let gallery = block.gallery {
+                    BDMGalleryBlockView(
+                        spec: gallery,
+                        workspaceRootURL: workspaceRootURL,
+                        onPreviewFile: onPreviewFile
+                    )
+                }
+
+            case .layout:
+                if let spec = block.layout {
+                    switch spec.type {
+                    case .hero:
+                        mastheadView(spec: spec)
+                    case .columns:
+                        twoColumnEditorialBlock(spec: spec)
+                    case .split, .cards, .timeline, .custom:
+                        BDMLayoutBlockView(
+                            spec: spec,
+                            workspaceRootURL: workspaceRootURL,
+                            onPreviewFile: onPreviewFile
+                        )
                     }
                 }
-            }
 
-            Spacer(minLength: 10)
+            case .markdown:
+                magazineMarkdownBlock(block.content)
+            }
         }
-        .padding(.horizontal, 26)
-        .padding(.top, 20)
-        .padding(.bottom, 26)
-        .frame(minHeight: 620, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(theme.cardBg)
-                .shadow(color: Color.black.opacity(0.075), radius: 10, y: 3)
-        )
     }
 
-    // MARK: - Centered Print Masthead
+    // MARK: - Centered Print Masthead (`<layout type: hero>`)
 
     private func mastheadView(spec: BDMLayoutSpec) -> some View {
         VStack(spacing: 4) {
@@ -284,71 +182,83 @@ struct BDMMagazineDocumentView: View {
 
             if let title = spec.title, !title.isEmpty {
                 Text(title)
-                    .font(songtiFont(size: 27, weight: .medium))
+                    .font(songtiFont(size: 28, weight: .medium))
                     .foregroundStyle(theme.titleInk)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let accent = spec.accent, !accent.isEmpty {
                 Text(accent)
-                    .font(.custom("Georgia-Italic", size: 35))
+                    .font(.custom("Georgia-Italic", size: 36))
                     .foregroundStyle(theme.accentText)
                     .padding(.vertical, -2)
             }
 
             if let after = spec.titleAfter, !after.isEmpty {
                 Text(after)
-                    .font(songtiFont(size: 26, weight: .medium))
+                    .font(songtiFont(size: 27, weight: .medium))
                     .foregroundStyle(theme.titleInk)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let subtitle = spec.subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(songtiFont(size: 11.5).italic())
+                Text(magazineInlineAttributed(subtitle))
+                    .font(songtiFont(size: 12).italic())
                     .foregroundStyle(theme.mutedText)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 5)
+            }
+
+            if !spec.pills.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(spec.pills, id: \.self) { pill in
+                        Text(pill)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(theme.accentText)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(theme.accentSoft))
+                    }
+                }
+                .padding(.top, 6)
             }
         }
         .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
         .textSelection(.enabled)
     }
 
-    // MARK: - 2-Column Editorial Spread + Vertical Hairline
+    // MARK: - 2-Column Editorial Block (`<layout type: columns>`)
 
-    private func twoColumnSpreadView(
-        sections: [BDMLayoutSection],
-        trailingDiscipline: BlockDiffEntry?
-    ) -> some View {
-        let leftSection = sections.first
-        let rightSection = sections.count > 1 ? sections[1] : nil
+    private func twoColumnEditorialBlock(spec: BDMLayoutSpec) -> some View {
+        let cols = max(1, min(3, spec.columns ?? min(2, max(1, spec.sections.count))))
+        let rows: [[BDMLayoutSection]] = stride(from: 0, to: spec.sections.count, by: cols).map { start in
+            Array(spec.sections[start..<min(start + cols, spec.sections.count)])
+        }
 
-        return HStack(alignment: .top, spacing: 18) {
-            if let left = leftSection {
-                magazineColumn(section: left)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+        return VStack(alignment: .leading, spacing: 14) {
+            if let title = spec.title, !title.isEmpty {
+                Text(title)
+                    .font(songtiFont(size: 17, weight: .semibold))
+                    .foregroundStyle(theme.titleInk)
             }
 
-            if rightSection != nil {
-                Rectangle()
-                    .fill(theme.hairline)
-                    .frame(width: 0.85)
-                    .frame(maxHeight: .infinity)
-
-                VStack(alignment: .leading, spacing: 16) {
-                    if let right = rightSection {
-                        magazineColumn(section: right)
-                    }
-                    if let discEntry = trailingDiscipline,
-                       let discBlock = discEntry.currentBlock ?? discEntry.baselineBlock
-                    {
-                        MagazineDiffWrapper(entry: discEntry, onAccept: onAccept, onRevert: onRevert) {
-                            magazineRuleCallout(block: discBlock)
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: 20) {
+                    ForEach(Array(row.enumerated()), id: \.element.id) { idx, section in
+                        if idx > 0 {
+                            Rectangle()
+                                .fill(theme.hairline)
+                                .frame(width: 0.85)
+                                .frame(maxHeight: .infinity)
                         }
+                        magazineColumn(section: section)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
     }
@@ -359,22 +269,22 @@ struct BDMMagazineDocumentView: View {
         return VStack(alignment: .leading, spacing: 10) {
             if let badge = section.badge, !badge.isEmpty {
                 Text(badge.uppercased())
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
                     .tracking(1.5)
-                    .foregroundStyle(theme.accentText.opacity(0.85))
+                    .foregroundStyle(theme.accentText.opacity(0.88))
             }
 
             if let title = section.title, !title.isEmpty {
                 Text(title)
-                    .font(songtiFont(size: 17.5, weight: .semibold))
+                    .font(songtiFont(size: 18, weight: .semibold))
                     .foregroundStyle(theme.titleInk)
                     .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 2)
                     .textSelection(.enabled)
             }
 
             if let mediaSrc = section.mediaSrc, !mediaSrc.isEmpty {
-                // Lead paragraph -> inline figure with italic caption -> remaining paragraphs
                 if let firstPara = paragraphs.first {
                     magazineParagraph(firstPara, dropcap: section.dropcap)
                 }
@@ -399,23 +309,22 @@ struct BDMMagazineDocumentView: View {
     private func magazineParagraph(_ text: String, dropcap: Bool) -> some View {
         if dropcap, let firstChar = text.first, text.count > 12 {
             let rest = String(text.dropFirst())
-            // Put first ~18 chars beside the large 42pt drop cap (clean 2 lines), rest seamlessly below
-            let splitCount = min(rest.count, 18)
+            let splitCount = min(rest.count, 24)
             let splitIdx = rest.index(rest.startIndex, offsetBy: splitCount)
             let besideText = String(rest[..<splitIdx])
             let belowText = String(rest[splitIdx...])
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .top, spacing: 7) {
+                HStack(alignment: .top, spacing: 8) {
                     Text(String(firstChar))
-                        .font(songtiFont(size: 40, weight: .regular))
+                        .font(songtiFont(size: 42, weight: .regular))
                         .foregroundStyle(theme.titleInk)
                         .lineLimit(1)
                         .padding(.top, -5)
                         .padding(.bottom, -5)
 
                     Text(magazineInlineAttributed(besideText))
-                        .font(songtiFont(size: 12.5))
+                        .font(songtiFont(size: 13))
                         .foregroundStyle(theme.bodyInk)
                         .lineSpacing(5.5)
                         .fixedSize(horizontal: false, vertical: true)
@@ -424,7 +333,7 @@ struct BDMMagazineDocumentView: View {
 
                 if !belowText.isEmpty {
                     Text(magazineInlineAttributed(belowText))
-                        .font(songtiFont(size: 12.5))
+                        .font(songtiFont(size: 13))
                         .foregroundStyle(theme.bodyInk)
                         .lineSpacing(5.5)
                         .fixedSize(horizontal: false, vertical: true)
@@ -434,7 +343,7 @@ struct BDMMagazineDocumentView: View {
             .textSelection(.enabled)
         } else {
             Text(magazineInlineAttributed(text))
-                .font(songtiFont(size: 12.5))
+                .font(songtiFont(size: 13))
                 .foregroundStyle(theme.bodyInk)
                 .lineSpacing(5.5)
                 .fixedSize(horizontal: false, vertical: true)
@@ -442,8 +351,6 @@ struct BDMMagazineDocumentView: View {
                 .textSelection(.enabled)
         }
     }
-
-    // MARK: - Inline Publication Diagram Figure
 
     private func magazineInlineFigure(src: String, caption: String?) -> some View {
         let url = resolveWorkspaceMediaURL(src: src, workspaceRootURL: workspaceRootURL)
@@ -464,76 +371,243 @@ struct BDMMagazineDocumentView: View {
 
             if let caption, !caption.isEmpty {
                 Text(caption)
-                    .font(songtiFont(size: 10).italic())
+                    .font(songtiFont(size: 10.5).italic())
                     .foregroundStyle(theme.mutedText)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .lineSpacing(2.5)
             }
         }
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Cool-Indigo Rule Callout Box (`法则 · RULE`)
+    // MARK: - Universal Magazine Rendering for Standard BDM Blocks (`<meta>`, `<decision>`, `<specs>`, `<discipline>`, `<markdown>`, etc.)
+
+    private func magazineMetaStrip(block: BDMBlock) -> some View {
+        let map = Dictionary(uniqueKeysWithValues: block.keyValues.map { ($0.key.lowercased(), $0.value) })
+        let status = map["status"] ?? map["状态"]
+        let owner = map["owner"] ?? map["负责人"]
+        let updated = map["updated"] ?? map["更新日期"]
+        let rawTags = map["tags"] ?? map["标签"] ?? ""
+        let tags = rawTags
+            .components(separatedBy: CharacterSet(charactersIn: ",，"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        return HStack(spacing: 10) {
+            if let status, !status.isEmpty {
+                HStack(spacing: 5) {
+                    Circle().fill(theme.accent).frame(width: 5.5, height: 5.5)
+                    Text(status)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.accentText)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2.5)
+                .background(Capsule().fill(theme.accentSoft))
+            }
+            if let owner, !owner.isEmpty {
+                Text(owner)
+                    .font(songtiFont(size: 11.5))
+                    .foregroundStyle(theme.mutedText)
+            }
+            if let updated, !updated.isEmpty {
+                Text("· \(updated)")
+                    .font(songtiFont(size: 11.5))
+                    .foregroundStyle(theme.mutedText)
+            }
+            if !tags.isEmpty {
+                HStack(spacing: 5) {
+                    ForEach(tags, id: \.self) { tag in
+                        Text("#\(tag)")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.secondaryText)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(theme.inlineCodeBg))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Borderless 2-column ADR layout in Songti Magazine typography
+    private func magazineDecisionRow(block: BDMBlock) -> some View {
+        let titleKV = block.keyValues.first(where: {
+            let k = $0.key.lowercased()
+            return k == "标题" || k == "title"
+        })
+        let otherKVs = block.keyValues.filter { $0.id != titleKV?.id }
+        let parsed = splitDecisionPrefix(titleKV?.value ?? "")
+        let leftWidth: CGFloat = 92
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if titleKV != nil {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(parsed.prefix ?? "决策")
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(theme.accentText)
+                        .frame(width: leftWidth, alignment: .leading)
+                    Text(parsed.title)
+                        .font(songtiFont(size: 16, weight: .semibold))
+                        .foregroundStyle(theme.titleInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.bottom, 1)
+            }
+
+            if !otherKVs.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(otherKVs) { kv in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(kv.key)
+                                .font(songtiFont(size: 12.5))
+                                .foregroundStyle(theme.mutedText)
+                                .frame(width: leftWidth, alignment: .leading)
+                            Text(magazineInlineAttributed(kv.value))
+                                .font(songtiFont(size: 13))
+                                .foregroundStyle(theme.bodyInk)
+                                .lineSpacing(5)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            } else if titleKV == nil {
+                magazineParagraph(block.content, dropcap: false)
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    private func splitDecisionPrefix(_ raw: String) -> (prefix: String?, title: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let spaceIdx = trimmed.firstIndex(of: " ") else { return (nil, trimmed) }
+        let head = String(trimmed[..<spaceIdx])
+        let rest = String(trimmed[trimmed.index(after: spaceIdx)...]).trimmingCharacters(in: .whitespaces)
+        if head.contains("-") && head.count <= 14 && head.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) && !rest.isEmpty {
+            return (head, rest)
+        }
+        return (nil, trimmed)
+    }
+
+    private func magazineSpecSection(block: BDMBlock) -> some View {
+        let heading = block.kind == .specs ? "规格参数" : "输入输出"
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(heading)
+                .font(songtiFont(size: 15.5, weight: .semibold))
+                .foregroundStyle(theme.titleInk)
+
+            if !block.keyValues.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(block.keyValues) { kv in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(kv.key)
+                                .font(songtiFont(size: 12.5))
+                                .foregroundStyle(theme.mutedText)
+                                .frame(width: 112, alignment: .leading)
+                            Text(magazineInlineAttributed(kv.value))
+                                .font(songtiFont(size: 13))
+                                .foregroundStyle(theme.bodyInk)
+                                .lineSpacing(4.5)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            } else {
+                magazineParagraph(block.content, dropcap: false)
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    private func magazineTitledSection(block: BDMBlock) -> some View {
+        let heading: String = {
+            switch block.kind {
+            case .pitfalls: return "避坑清单"
+            case .sources: return "参考来源"
+            case .openQuestions: return "待决问题"
+            case .log: return "变更日志"
+            default: return block.tag.replacingOccurrences(of: "_", with: " ").capitalized
+            }
+        }()
+
+        let lines = block.content
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+
+        return VStack(alignment: .leading, spacing: 7) {
+            Text(heading)
+                .font(songtiFont(size: 15.5, weight: .semibold))
+                .foregroundStyle(theme.titleInk)
+
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(magazineInlineAttributed(line.trimmingCharacters(in: .whitespaces)))
+                        .font(songtiFont(size: 13))
+                        .foregroundStyle(theme.bodyInk)
+                        .lineSpacing(5)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .textSelection(.enabled)
+    }
 
     private func magazineRuleCallout(block: BDMBlock) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text((block.disciplineLabel ?? "法则 · RULE").uppercased())
-                .font(.system(size: 9, weight: .semibold))
-                .tracking(1.3)
+                .font(.system(size: 9.5, weight: .semibold))
+                .tracking(1.4)
                 .foregroundStyle(theme.accentText)
 
             Text(magazineInlineAttributed(block.disciplineBody))
-                .font(songtiFont(size: 12).italic())
+                .font(songtiFont(size: 13).italic())
                 .foregroundStyle(Color(hex: 0x263144))
-                .lineSpacing(5)
+                .lineSpacing(5.5)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(theme.accentSoft)
         )
     }
 
-    // MARK: - Fallback for Extra Blocks (media, gallery, layout, discipline, markdown, etc.)
-
-    @ViewBuilder
-    private func magazineExtraBlock(entry: BlockDiffEntry) -> some View {
-        if let block = entry.currentBlock ?? entry.baselineBlock {
-            switch block.kind {
-            case .discipline:
-                magazineRuleCallout(block: block)
-            case .media:
-                if let media = block.media {
-                    BDMMediaBlockView(item: media, workspaceRootURL: workspaceRootURL, onPreviewFile: onPreviewFile)
-                }
-            case .gallery:
-                if let gallery = block.gallery {
-                    BDMGalleryBlockView(spec: gallery, workspaceRootURL: workspaceRootURL, onPreviewFile: onPreviewFile)
-                }
-            case .layout:
-                if let layout = block.layout {
-                    BDMLayoutBlockView(spec: layout, workspaceRootURL: workspaceRootURL, onPreviewFile: onPreviewFile)
-                }
-            default:
-                VStack(alignment: .leading, spacing: 6) {
-                    if block.isBDM {
-                        Text(block.kind.displayName)
-                            .font(.system(size: 10, weight: .semibold))
-                            .tracking(1.2)
-                            .foregroundStyle(theme.accentText)
-                    }
-                    Text(magazineInlineAttributed(block.content))
-                        .font(songtiFont(size: 12.5))
+    private func magazineMarkdownBlock(_ markdown: String) -> some View {
+        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        return VStack(alignment: .leading, spacing: 7) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, rawLine in
+                let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty {
+                    EmptyView()
+                } else if trimmed.hasPrefix("#") {
+                    let hashes = trimmed.prefix(while: { $0 == "#" })
+                    let title = String(trimmed.dropFirst(hashes.count)).trimmingCharacters(in: .whitespaces)
+                    Text(magazineInlineAttributed(title))
+                        .font(songtiFont(size: hashes.count <= 2 ? 17 : 14.5, weight: .semibold))
+                        .foregroundStyle(theme.titleInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                } else {
+                    Text(magazineInlineAttributed(trimmed))
+                        .font(songtiFont(size: 13))
                         .foregroundStyle(theme.bodyInk)
                         .lineSpacing(5.5)
-                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
+        .textSelection(.enabled)
     }
 
     // MARK: - Helpers
@@ -551,13 +625,30 @@ struct BDMMagazineDocumentView: View {
     }
 
     private func magazineInlineAttributed(_ raw: String) -> AttributedString {
+        var processed = raw
+        for token in [".md", "expectedDocHash", "rename"] {
+            let wrapped = "`\(token)`"
+            if processed.contains(token) && !processed.contains(wrapped) {
+                processed = processed.replacingOccurrences(of: token, with: wrapped)
+            }
+        }
+        var attributed: AttributedString
         if let parsed = try? AttributedString(
-            markdown: raw,
+            markdown: processed,
             options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) {
-            return parsed
+            attributed = parsed
+        } else {
+            attributed = AttributedString(processed)
         }
-        return AttributedString(raw)
+        for run in attributed.runs {
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                attributed[run.range].font = .system(size: 12, design: .monospaced)
+                attributed[run.range].backgroundColor = theme.inlineCodeBg
+                attributed[run.range].foregroundColor = theme.bodyInk
+            }
+        }
+        return attributed
     }
 }
 
@@ -571,46 +662,76 @@ private struct MagazineDiffWrapper<Content: View>: View {
 
     @Environment(\.bdmTheme) private var theme
     @State private var isHovering: Bool = false
+    @State private var showBaseline: Bool = false
+
+    private var showFloatingBar: Bool {
+        entry.hasChanges && (isHovering || showBaseline || CommandLine.arguments.contains("--preview-hover"))
+    }
 
     var body: some View {
         if entry.hasChanges {
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(theme.diffAccent)
-                    .frame(width: 3)
-                content()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(theme.diffTintBg)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(alignment: .topTrailing) {
-                if isHovering {
-                    HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 0) {
+                    Rectangle()
+                        .fill(theme.diffAccent)
+                        .frame(width: 3)
+                    content()
+                        .padding(.leading, 13)
+                        .padding(.trailing, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(theme.diffTintBg)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(alignment: .topTrailing) {
+                    HStack(spacing: 7) {
                         Text("Agent 刚更新")
                             .font(.system(size: 11))
                             .foregroundStyle(theme.mutedText)
+                        Rectangle().fill(theme.hairline).frame(width: 1, height: 10)
+                        if entry.status == .modified {
+                            Button(showBaseline ? "隐藏原稿" : "对比") { showBaseline.toggle() }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(theme.secondaryText)
+                        }
                         Button("接受") { onAccept(entry.blockID) }
                             .buttonStyle(.plain)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Color.white)
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 9)
                             .padding(.vertical, 2.5)
                             .background(RoundedRectangle(cornerRadius: 5).fill(theme.accent))
                         Button("还原") { onRevert(entry.blockID) }
                             .buttonStyle(.plain)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(theme.secondaryText)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3.5)
                     .background(RoundedRectangle(cornerRadius: 6).fill(theme.diffTintBg.opacity(0.96)))
-                    .padding(6)
+                    .padding(.top, 8)
+                    .padding(.trailing, 10)
+                    .opacity(showFloatingBar ? 1.0 : 0.0)
+                    .allowsHitTesting(showFloatingBar)
+                    .animation(.easeInOut(duration: 0.14), value: showFloatingBar)
+                }
+
+                if showBaseline, let base = entry.baselineBlock {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("修改前基线内容：")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(theme.mutedText)
+                        Text(base.content)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(theme.inlineCodeBg))
                 }
             }
             .onHover { isHovering = $0 }
